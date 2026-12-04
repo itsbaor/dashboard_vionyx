@@ -153,7 +153,7 @@ const META_CATEGORY = new Set(['CREDIT', 'EMPLOYMENT', 'HOUSING', 'ISSUES_ELECTI
 const META_FIELDS = {
   campaign: 'id,name,status,effective_status,objective,daily_budget,lifetime_budget,account_id',
   adset: 'id,name,status,effective_status,optimization_goal,daily_budget,lifetime_budget,bid_amount,bid_strategy,start_time,end_time,targeting,account_id,campaign_id',
-  ad: 'id,name,status,effective_status,account_id,adset_id'
+  ad: 'id,name,status,effective_status,account_id,adset_id,campaign_id'
 };
 
 async function metaAccount(token, account) {
@@ -408,13 +408,44 @@ async function metaUpdate(session, account, input) {
   return { updated: await metaEntity(session.token, account, id, type).catch(() => null) };
 }
 
-async function metaRoute(request, env) {
+const META_TEAM_TTL = 600000;
+const META_TEAM_RETRY = 60000;
+let metaTeamCache = null;
+
+async function metaTeamSession(env) {
+  const token = env.META_MANAGE_TOKEN || env.META_SPEND_TOKEN;
+  if (!token) return null;
+  if (metaTeamCache?.token === token && metaTeamCache.until > Date.now()) return metaTeamCache.session;
+  let session = null, ttl = META_TEAM_TTL;
+  try {
+    const [identity, permissions] = await Promise.all([
+      metaGraph(token, 'me', { params: { fields: 'id,name' } }),
+      metaGraph(token, 'me/permissions')
+    ]);
+    if (metaId(identity.id) && permissions.data?.some(item => item.permission === 'ads_management' && item.status === 'granted')) {
+      session = { token, id: identity.id, name: identity.name || 'Vionyx team', shared: true };
+    }
+  } catch (error) {
+    if (error.status !== 401) ttl = META_TEAM_RETRY;
+  }
+  metaTeamCache = { token, session, until: Date.now() + ttl };
+  return session;
+}
+
+const META_EDIT_FIELDS = ['name', 'budget', 'bid', 'start', 'end', 'countries', 'ageMin', 'ageMax', 'gender', 'creativeId'];
+
+async function metaRoute(request, env, user) {
   const url = new URL(request.url);
   const path = url.pathname.slice('/api/meta/'.length);
   const method = request.method;
   if (!['GET', 'POST'].includes(method)) return json({ error: 'Method not allowed.' }, 405);
   if (method === 'POST' && request.headers.get('origin') !== url.origin) return json({ error: 'Invalid request origin.' }, 403);
+  let team = null;
   try {
+    team = await metaTeamSession(env);
+    if (team && ['connect', 'disconnect'].includes(path) && method === 'POST') {
+      return json({ connected: true, shared: true, name: team.name }, 200, { 'set-cookie': metaCookie('', 0) });
+    }
     if (path === 'connect' && method === 'POST') {
       const { token } = await metaBody(request);
       if (typeof token !== 'string' || !/^[A-Za-z0-9._|~-]{40,1700}$/.test(token)) throw metaError('Enter a valid Meta user access token.');
@@ -430,8 +461,8 @@ async function metaRoute(request, env) {
       return json({ connected: true, name: identity.name }, 200, { 'set-cookie': metaCookie(value) });
     }
     if (path === 'disconnect' && method === 'POST') return json({ connected: false }, 200, { 'set-cookie': metaCookie('', 0) });
-    const session = await readMeta(request, env);
-    if (path === 'session' && method === 'GET') return json({ connected: Boolean(session), name: session?.name || '' });
+    const session = team || await readMeta(request, env);
+    if (path === 'session' && method === 'GET') return json({ connected: Boolean(session), shared: Boolean(team), name: session?.name || '' });
     if (!session) return json({ error: 'Connect your Meta account first.' }, 401);
     const token = session.token;
     if (path === 'upload' && method === 'POST') {
@@ -462,7 +493,10 @@ async function metaRoute(request, env) {
     const account = String(input.account || url.searchParams.get('account') || '');
     await metaAccount(token, account);
     if (method === 'GET') {
-      if (path === 'campaigns') return json(await metaEdge(token, account + '/campaigns', META_FIELDS.campaign, after));
+      if (path === 'campaigns') {
+        const page = await metaEdge(token, account + '/campaigns', META_FIELDS.campaign, after);
+        return json({ ...page, rows: await metaCreators(env, page.rows) });
+      }
       if (path === 'assets') {
         const assetType = url.searchParams.get('type');
         const assets = { image: ['adimages', 'hash,name'], video: ['advideos', 'id,title'], existing: ['adcreatives', 'id,name'] };
@@ -479,15 +513,37 @@ async function metaRoute(request, env) {
       }
     }
     if (method === 'POST' && path === 'create') {
-      const result = await metaRunOnce(session, input.requestId, () => metaCreate(session, account, input));
+      const result = await metaRunOnce(session, input.requestId, async () => {
+        const outcome = await metaCreate(session, account, input);
+        if (outcome.created?.campaign) {
+          await metaLog(env, user, {
+            action: 'create', account, type: 'campaign', id: outcome.created.campaign, campaign: outcome.created.campaign,
+            detail: { name: String(input.name || '').slice(0, 200), ads: outcome.created.ads?.length || 0, ...(outcome.error && { error: outcome.error }) }
+          });
+        }
+        return outcome;
+      });
       return json(result, result.httpStatus || 201);
     }
     if (method === 'POST' && path === 'update') {
-      return json(await metaRunOnce(session, input.requestId, () => metaUpdate(session, account, input)));
+      return json(await metaRunOnce(session, input.requestId, async () => {
+        const outcome = await metaUpdate(session, account, input);
+        await metaLog(env, user, {
+          action: input.action === 'status' ? (input.status === 'ACTIVE' ? 'turn_on' : 'turn_off') : 'edit',
+          account, type: input.type, id: input.id,
+          campaign: input.type === 'campaign' ? input.id : outcome.updated?.campaign_id,
+          detail: input.action === 'status' ? { status: input.status } : { fields: META_EDIT_FIELDS.filter(key => input[key] !== undefined) }
+        });
+        return outcome;
+      }));
     }
     return json({ error: 'Not found.' }, 404);
   } catch (error) {
     const status = error.status || 502;
+    if (team && status === 401) {
+      metaTeamCache = null;
+      return json({ error: 'The team Meta token is no longer valid. Ask an admin to replace it.' }, 503);
+    }
     return json({ error: error.status ? error.message : 'Unable to complete the Meta request.' }, status,
       status === 401 ? { 'set-cookie': metaCookie('', 0) } : {});
   }

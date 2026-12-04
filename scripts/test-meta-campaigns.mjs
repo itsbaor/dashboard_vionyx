@@ -11,21 +11,31 @@ const env = {
 };
 const origin = 'https://dashboard.example.test';
 const token = 'test-token-for-local-mock-only-1234567890123456789';
+const teamToken = 'team-token-for-local-mock-only-12345678901234567890';
+const readOnlyToken = 'read-only-token-for-local-mock-only-123456789012345';
 const account = 'act_100001';
 const entities = new Map();
 const events = [];
+const bearers = [];
 const idByEdge = { campaigns: '100002', adsets: '100003', adcreatives: '100004', ads: '100005' };
 const success = data => Response.json(data);
+const expiredToken = () => Response.json({ error: { code: 190, message: 'Error validating access token.' } }, { status: 400 });
 let rejectCreative = false;
 let identityFailure;
+let teamExpired = false;
 
 globalThis.fetch = async (resource, options = {}) => {
   const url = new URL(resource);
   assert.equal(url.hostname, 'graph.facebook.com');
   assert.equal(url.searchParams.has('access_token'), false);
-  assert.equal(options.headers.authorization, 'Bearer ' + token);
+  const bearer = options.headers.authorization.replace(/^Bearer /, '');
+  assert.ok([token, teamToken, readOnlyToken].includes(bearer));
+  bearers.push(bearer);
   assert.equal(options.redirect, 'manual');
   const path = url.pathname.replace(/^\/v\d+\.\d+\//, '');
+  if (bearer === teamToken && teamExpired) return expiredToken();
+  if (bearer !== token && path === 'me') return success({ id: '200002', name: 'Fixture system user' });
+  if (bearer === readOnlyToken && path === 'me/permissions') return success({ data: [{ permission: 'ads_read', status: 'granted' }] });
   if (options.method === 'POST') {
     const body = Object.fromEntries(options.body);
     events.push({ path, body });
@@ -51,13 +61,13 @@ globalThis.fetch = async (resource, options = {}) => {
   throw new Error('Unexpected fixture path ' + path);
 };
 
-async function call(path, { data, cookies, source = origin } = {}) {
+async function call(path, { data, cookies, source = origin, environment = env } = {}) {
   const headers = new Headers({ origin: source });
   if (cookies) headers.set('cookie', cookies);
   if (data) headers.set('content-type', 'application/json');
   return worker.fetch(new Request(origin + path, {
     method: data ? 'POST' : 'GET', headers, body: data && JSON.stringify(data)
-  }), env);
+  }), environment);
 }
 
 const cookie = response => response.headers.get('set-cookie').split(';')[0];
@@ -140,7 +150,49 @@ rejectCreative = true;
 const partial = await call('/api/meta/create', { cookies, data: { ...input, requestId: crypto.randomUUID() } });
 assert.equal(partial.status, 400);
 assert.deepEqual((await partial.json()).created, { campaign: '100002', adset: '100003', creatives: [], ads: [] });
+rejectCreative = false;
+
+const readOnlyEnv = { ...env, META_SPEND_TOKEN: readOnlyToken };
+assert.deepEqual(await (await call('/api/meta/session', { cookies: dashboardCookie, environment: readOnlyEnv })).json(),
+  { connected: false, shared: false, name: '' });
+assert.equal((await (await call('/api/meta/session', { cookies, environment: readOnlyEnv })).json()).connected, true);
+
+const spendEnv = { ...env, META_SPEND_TOKEN: teamToken };
+assert.deepEqual(await (await call('/api/meta/session', { cookies: dashboardCookie, environment: spendEnv })).json(),
+  { connected: true, shared: true, name: 'Fixture system user' });
+
+const teamEnv = { ...env, META_SPEND_TOKEN: readOnlyToken, META_MANAGE_TOKEN: teamToken };
+bearers.length = 0;
+const teamSession = await call('/api/meta/session', { cookies: dashboardCookie, environment: teamEnv });
+const teamText = await teamSession.text();
+assert.equal(teamText.includes(teamToken), false);
+assert.deepEqual(JSON.parse(teamText), { connected: true, shared: true, name: 'Fixture system user' });
+assert.equal((await call('/api/meta/session', { environment: teamEnv })).status, 401);
+const teamAccounts = await call('/api/meta/accounts', { cookies: dashboardCookie, environment: teamEnv });
+assert.equal(teamAccounts.status, 200);
+assert.equal((await teamAccounts.json()).rows[0].id, account);
+const teamConnect = await call('/api/meta/connect', { cookies: dashboardCookie, environment: teamEnv, data: { token } });
+assert.equal(teamConnect.status, 200);
+assert.equal((await teamConnect.json()).shared, true);
+const beforeTeamCreate = events.length;
+const teamCreated = await call('/api/meta/create', { cookies: dashboardCookie, environment: teamEnv, data: { ...input, requestId: crypto.randomUUID() } });
+assert.equal(teamCreated.status, 201);
+assert.equal(events.length, beforeTeamCreate + 4);
+assert.equal(events[beforeTeamCreate].body.status, 'PAUSED');
+assert.ok(bearers.length && bearers.every(item => item === teamToken));
+
+teamExpired = true;
+const expired = await call('/api/meta/accounts', { cookies: dashboardCookie, environment: teamEnv });
+assert.equal(expired.status, 503);
+const expiredText = await expired.text();
+assert.match(expiredText, /team Meta token is no longer valid/);
+assert.equal(expiredText.includes(teamToken), false);
+assert.equal(expired.headers.get('set-cookie'), null);
+assert.equal((await (await call('/api/meta/session', { cookies: dashboardCookie, environment: teamEnv })).json()).shared, false);
+teamExpired = false;
+
 const html = await (await call('/')).text();
+assert.match(html, /id="meta-account-search"/);
 assert.match(html, /data-view="meta-campaigns"/);
 assert.match(html, /Create paused campaign/);
 assert.match(html, /id="meta-editor-dialog"/);
@@ -149,4 +201,4 @@ assert.match(html, /role="tab" aria-selected="false" aria-controls="meta-guide-p
 assert.match(html, /id="meta-campaigns"[\s\S]*?<\/section>\s*<p class="foot">[\s\S]*?<\/p><\/div>\s*<\/main>/);
 assert.match(html, /\$\('\.content'\)\.dataset\.currentView=view/);
 new vm.Script(html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1]);
-console.log('Meta campaign requests, session isolation, paused creation, editing, delivery toggles and partial failure passed.');
+console.log('Meta campaign requests, session isolation, paused creation, editing, delivery toggles, partial failure and team token mode passed.');

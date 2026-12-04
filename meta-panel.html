@@ -20,6 +20,7 @@
   .meta-token-guide code{font-size:.94em}
   .meta-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;min-width:0}
   .meta-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .meta-grid.meta-account-grid{grid-template-columns:minmax(0,1fr) minmax(0,2fr)}
   .meta-grid label,.meta-field{display:grid;gap:5px;min-width:0;font-size:14px;font-weight:600}
   .meta-field input,.meta-field select,.meta-grid input,.meta-grid select,.meta-grid textarea,#meta-account{width:100%;min-width:0;box-sizing:border-box;max-width:100%;min-height:42px;background:var(--surface,#fff);color:inherit;border:1px solid #94a3b86b;border-radius:9px;padding:9px 10px;font:inherit;font-weight:400}
   .meta-grid textarea{min-height:75px;resize:vertical}.meta-span{grid-column:1/-1}
@@ -79,7 +80,7 @@
     .meta-table .btn,.meta-card .btn{min-height:44px}
   }
   @media (max-width:560px){
-    .meta-grid,#meta-editor .meta-grid,.meta-review-fields{grid-template-columns:minmax(0,1fr);gap:11px}
+    .meta-grid,.meta-grid.meta-account-grid,#meta-editor .meta-grid,.meta-review-fields{grid-template-columns:minmax(0,1fr);gap:11px}
     .meta-field input,.meta-field select,.meta-grid input,.meta-grid select,.meta-grid textarea,#meta-account{font-size:16px;min-height:44px}
     .meta-status{flex-basis:100%;margin-bottom:0}
     .meta-step-list{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
@@ -122,7 +123,8 @@
         <div><h2 class="meta-studio-title" id="meta-studio-heading" tabindex="-1">Campaign manager</h2><p class="meta-note" id="meta-studio-description">Choose an ad account to view its campaigns.</p></div>
         <div class="meta-buttons"><button class="btn" type="button" id="meta-refresh">Refresh campaigns</button><button class="btn primary" type="button" id="meta-new">New campaign</button><button class="btn" type="button" id="meta-manager-return" hidden>Back to campaigns</button></div>
       </div>
-      <div class="meta-grid">
+      <div class="meta-grid meta-account-grid">
+        <label>Find ad account<input id="meta-account-search" type="search" placeholder="Account name or ID" autocomplete="off" spellcheck="false"></label>
         <label>Ad account<select id="meta-account"></select></label>
       </div>
     </section>

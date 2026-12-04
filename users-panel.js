@@ -1,0 +1,178 @@
+const usersPanel = (() => {
+  const get = id => document.getElementById('users-' + id);
+  const actionNames = { create: 'Tạo camp', edit: 'Sửa', turn_on: 'Bật', turn_off: 'Tắt' };
+  const typeNames = { campaign: 'Campaign', adset: 'Ad set', ad: 'Ad' };
+  let users = [];
+  let busy = false;
+  const time = value => value ? new Date(Number(value)).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : '—';
+  function message(text, error = false, id = 'feedback') {
+    get(id).textContent = text;
+    get(id).dataset.error = String(error);
+  }
+  async function request(path, body) {
+    const response = await fetch(path, {
+      cache: 'no-store',
+      ...(body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || 'Request failed.');
+    return data;
+  }
+  function cell(row, value) {
+    const item = row.insertCell();
+    item.setAttribute('role', 'cell');
+    if (value instanceof Node) item.append(value);
+    else item.textContent = value;
+    return item;
+  }
+  function button(label, handler) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'btn';
+    item.textContent = label;
+    item.onclick = handler;
+    item.disabled = busy;
+    return item;
+  }
+  function emptyRow(body, columns, text) {
+    const row = body.insertRow();
+    const item = cell(row, text);
+    item.colSpan = columns;
+  }
+  function showSecret(username, password) {
+    get('secret-user').textContent = username;
+    get('secret-value').textContent = password;
+    get('secret').hidden = false;
+  }
+  function hideSecret() {
+    get('secret').hidden = true;
+    get('secret-user').textContent = '';
+    get('secret-value').textContent = '';
+  }
+  async function run(action) {
+    if (busy) return;
+    busy = true;
+    for (const control of document.querySelectorAll('#users button, #users input, #users select')) control.disabled = true;
+    try {
+      await action();
+    } catch (error) {
+      message(error.message || 'Request failed.', true);
+    } finally {
+      busy = false;
+      for (const control of document.querySelectorAll('#users button, #users input, #users select')) control.disabled = false;
+    }
+  }
+  function renderUsers() {
+    const body = get('rows');
+    body.replaceChildren();
+    for (const user of users) {
+      const row = body.insertRow();
+      row.setAttribute('role', 'row');
+      cell(row, user.username);
+      cell(row, user.name);
+      const state = document.createElement('span');
+      const active = Boolean(Number(user.active));
+      state.className = 'users-state';
+      state.dataset.active = String(active);
+      state.textContent = active ? 'Đang hoạt động' : 'Đã khoá';
+      cell(row, state);
+      cell(row, time(user.last_login_at));
+      const actions = document.createElement('div');
+      actions.className = 'meta-buttons';
+      actions.append(
+        button('Đặt lại mật khẩu', () => {
+          if (!window.confirm('Tạo mật khẩu mới cho ' + user.username + '? Mật khẩu cũ sẽ không dùng được nữa.')) return;
+          run(async () => {
+            const result = await request('/api/users', { action: 'reset', username: user.username });
+            showSecret(result.username, result.password);
+            message('Đã đặt lại mật khẩu cho ' + result.username + '.');
+          });
+        }),
+        button(active ? 'Khoá' : 'Mở khoá', () => {
+          if (active && !window.confirm('Khoá ' + user.username + '? Người này sẽ bị đăng xuất trong vòng 30 giây.')) return;
+          run(async () => {
+            await request('/api/users', { action: 'active', username: user.username, active: !active });
+            message((active ? 'Đã khoá ' : 'Đã mở khoá ') + user.username + '.');
+            await loadUsers();
+          });
+        })
+      );
+      cell(row, actions);
+    }
+    if (!users.length) emptyRow(body, 5, 'Chưa có tài khoản UA nào.');
+    const filter = get('activity-filter');
+    const selected = filter.value;
+    filter.replaceChildren(new Option('Tất cả', ''), ...users.map(user => new Option(user.name + ' (' + user.username + ')', user.username)));
+    filter.value = users.some(user => user.username === selected) ? selected : '';
+  }
+  async function loadUsers() {
+    users = (await request('/api/users')).users || [];
+    renderUsers();
+  }
+  function detailText(row) {
+    const detail = row.detail || {};
+    if (row.action === 'create') return [detail.name, detail.ads ? detail.ads + ' ad' : '', detail.error ? 'Lỗi: ' + detail.error : ''].filter(Boolean).join(' · ');
+    if (row.action === 'edit') return (detail.fields || []).join(', ');
+    return detail.status || '';
+  }
+  async function loadActivity() {
+    const body = get('activity-rows');
+    message('Đang tải…', false, 'activity-feedback');
+    try {
+      const username = get('activity-filter').value;
+      const data = await request('/api/meta-activity?' + new URLSearchParams({ limit: '200', ...(username && { username }) }));
+      body.replaceChildren();
+      for (const item of data.rows || []) {
+        const row = body.insertRow();
+        row.setAttribute('role', 'row');
+        cell(row, time(item.created_at));
+        cell(row, item.name ? item.name + ' (' + item.username + ')' : item.username);
+        cell(row, actionNames[item.action] || item.action);
+        cell(row, item.account_id);
+        cell(row, (typeNames[item.object_type] || item.object_type) + ' ' + item.object_id
+          + (item.campaign_id && item.campaign_id !== item.object_id ? ' · campaign ' + item.campaign_id : ''));
+        cell(row, detailText(item));
+      }
+      if (!body.rows.length) emptyRow(body, 6, 'Chưa có thao tác nào.');
+      message('', false, 'activity-feedback');
+    } catch (error) {
+      message(error.message, true, 'activity-feedback');
+    }
+  }
+  get('create').onsubmit = event => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(get('create')));
+    run(async () => {
+      const result = await request('/api/users', { action: 'create', username: data.username.trim().toLowerCase(), name: data.name });
+      get('create').reset();
+      showSecret(result.username, result.password);
+      message('Đã tạo tài khoản ' + result.username + '.');
+      await loadUsers();
+    });
+  };
+  get('secret-copy').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(get('secret-value').textContent);
+      message('Đã copy mật khẩu.');
+    } catch {
+      message('Không copy được, hãy bôi đen mật khẩu để copy.', true);
+    }
+  };
+  get('secret-hide').onclick = hideSecret;
+  get('activity-filter').onchange = loadActivity;
+  get('activity-refresh').onclick = loadActivity;
+  return {
+    open: () => run(async () => {
+      message('');
+      await loadUsers();
+      await loadActivity();
+    }),
+    clear: () => {
+      hideSecret();
+      users = [];
+      get('rows').replaceChildren();
+      get('activity-rows').replaceChildren();
+      message('');
+    }
+  };
+})();

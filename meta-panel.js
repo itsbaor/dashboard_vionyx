@@ -76,21 +76,33 @@ const metaPanel = (() => {
     item.addEventListener('click', handler);
     return item;
   }
+  function renderAccounts() {
+    const query = get('account-search').value.trim().toLowerCase();
+    const selected = get('account').value;
+    const matches = item => !query || `${item.name || ''} ${item.id}`.toLowerCase().includes(query);
+    const shown = accounts
+      .filter(item => item.id === selected || matches(item))
+      .map(item => ({ ...item, label: (item.name || item.id) + ' · ' + item.id.slice(4) }));
+    optionList(get('account'), shown, 'id', 'label', query
+      ? `${accounts.filter(matches).length} of ${accounts.length} accounts match`
+      : `Select an ad account (${accounts.length})`);
+  }
   function connection(session) {
     get('entry').hidden = session.connected;
-    get('disconnect').hidden = !session.connected;
+    get('disconnect').hidden = !session.connected || Boolean(session.shared);
     get('workspace').hidden = !session.connected;
     if (!session.connected) {
       ++readGeneration;
       ++assetGeneration;
       accounts = []; rows = []; trail = []; cursors = ['']; next = ''; loadedAccount = '';
+      get('account-search').value = '';
       get('account').replaceChildren();
       get('rows').replaceChildren();
       for (const key of ['pageId', 'imageHash', 'thumbnailHash', 'videoId', 'creativeId']) field(key).replaceChildren();
       closeEditor();
       showStudio(false);
       message('');
-    } else message('Connected as ' + session.name + '.');
+    } else message(session.shared ? 'Using the team Meta connection (' + session.name + ').' : 'Connected as ' + session.name + '.');
   }
   const connectionTabs = [get('connect-tab'), get('guide-tab')];
   function selectConnectionTab(selected, focus = false) {
@@ -118,7 +130,7 @@ const metaPanel = (() => {
       connection(session);
       if (!session.connected) return;
       accounts = await collect('accounts');
-      optionList(get('account'), accounts, 'id', 'name', 'Select an ad account');
+      renderAccounts();
       if (!current() && accounts.filter(item => Number(item.account_status) === 1).length === 1) {
         get('account').value = accounts.find(item => Number(item.account_status) === 1).id;
       }
@@ -238,7 +250,7 @@ const metaPanel = (() => {
       const name = row.insertCell();
       name.setAttribute('role', 'cell');
       name.textContent = item.name || item.id;
-      const id = document.createElement('small'); id.textContent = item.id; id.style.display = 'block'; name.append(id);
+      const id = document.createElement('small'); id.textContent = item.id + (item.created_by ? ' · created by ' + item.created_by : ''); id.style.display = 'block'; name.append(id);
       const delivery = row.insertCell();
       delivery.setAttribute('role', 'cell');
       delivery.dataset.label = 'Delivery';
@@ -488,6 +500,7 @@ const metaPanel = (() => {
     connection({ connected: false });
   });
   get('account').onchange = setupAccount;
+  get('account-search').oninput = renderAccounts;
   get('search').oninput = () => render();
   get('status-filter').onchange = () => render();
   get('refresh').onclick = () => loadRows();

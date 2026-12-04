@@ -1,0 +1,37 @@
+<style>
+  .content[data-current-view="users"]>.toolbar,
+  .content[data-current-view="users"]>.hero .actions,
+  .content[data-current-view="users"]>.foot{display:none}
+  .users-create{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:end;margin:6px 0 18px}
+  .users-secret{margin:0 0 16px;padding:12px 14px;border:1px solid #b7c4ff;border-radius:12px;background:#f2f4ff;display:flex;flex-wrap:wrap;align-items:center;gap:10px;font-size:14px}
+  .users-secret code{font-size:15px;font-weight:700;padding:4px 8px;border-radius:7px;background:#fff;user-select:all}
+  .users-state{display:inline-block;padding:4px 8px;border-radius:7px;font-weight:650;font-size:12px;background:#e7f6ef;color:#17704f}
+  .users-state[data-active="false"]{background:#fdecec;color:#a2302a}
+  .users-activity-head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+  .users-activity-head select{min-height:38px;border:1px solid #94a3b86b;border-radius:9px;padding:6px 10px;font:inherit;background:var(--surface,#fff)}
+  #users [hidden]{display:none!important}
+  @media (max-width:820px){.users-create{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="view" id="users">
+  <section class="card meta-card">
+    <div class="meta-top"><h2>UA accounts</h2></div>
+    <p class="meta-note">Mỗi UA đăng nhập dashboard bằng username riêng. Mật khẩu chỉ hiện một lần khi tạo hoặc đặt lại, hãy gửi riêng cho từng người.</p>
+    <p id="users-feedback" class="meta-status" role="status"></p>
+    <div id="users-secret" class="users-secret" role="status" hidden>
+      <span>Mật khẩu của <b id="users-secret-user"></b>:</span><code id="users-secret-value"></code>
+      <button class="btn" type="button" id="users-secret-copy">Copy</button>
+      <button class="btn" type="button" id="users-secret-hide">Ẩn</button>
+    </div>
+    <form id="users-create" class="meta-grid users-create">
+      <label>Username<input name="username" required maxlength="32" placeholder="ducanh" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+      <label>Tên hiển thị<input name="name" required maxlength="80" placeholder="Đức Anh" autocomplete="off"></label>
+      <div class="meta-buttons"><button class="btn primary" type="submit">Tạo tài khoản</button></div>
+    </form>
+    <div class="meta-table"><table role="table" aria-label="UA accounts"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Username</th><th role="columnheader" scope="col">Tên</th><th role="columnheader" scope="col">Trạng thái</th><th role="columnheader" scope="col">Đăng nhập gần nhất</th><th role="columnheader" scope="col">Thao tác</th></tr></thead><tbody id="users-rows" role="rowgroup"></tbody></table></div>
+  </section>
+  <section class="card meta-card">
+    <div class="users-activity-head"><h2>Lịch sử thao tác Meta</h2><div class="meta-buttons"><select id="users-activity-filter" aria-label="Lọc theo người"><option value="">Tất cả</option></select><button class="btn" type="button" id="users-activity-refresh">Tải lại</button></div></div>
+    <p id="users-activity-feedback" class="meta-status" role="status"></p>
+    <div class="meta-table"><table role="table" aria-label="Meta activity"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Thời gian</th><th role="columnheader" scope="col">Người</th><th role="columnheader" scope="col">Thao tác</th><th role="columnheader" scope="col">Tài khoản QC</th><th role="columnheader" scope="col">Đối tượng</th><th role="columnheader" scope="col">Chi tiết</th></tr></thead><tbody id="users-activity-rows" role="rowgroup"></tbody></table></div>
+  </section>
+</section>

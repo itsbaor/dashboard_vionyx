@@ -14,6 +14,8 @@ page = (root / "index.html").read_text()
 for marker, path in (
     ("<!-- VIONYX_META_PANEL -->", "meta-panel.html"),
     ("/* VIONYX_META_SCRIPT */", "meta-panel.js"),
+    ("<!-- VIONYX_USERS_PANEL -->", "users-panel.html"),
+    ("/* VIONYX_USERS_SCRIPT */", "users-panel.js"),
 ):
     if page.count(marker) != 1:
         raise SystemExit(f"Expected exactly one {marker} marker in dashboard HTML")
@@ -21,6 +23,7 @@ for marker, path in (
 for worker_marker, path in (
     ("/* VIONYX_META_WORKER */", "worker/meta-campaigns.js"),
     ("/* VIONYX_META_SPEND */", "worker/meta-spend.js"),
+    ("/* VIONYX_USERS */", "worker/users.js"),
 ):
     if source.count(worker_marker) != 1:
         raise SystemExit(f"Expected exactly one {worker_marker} marker in worker source")

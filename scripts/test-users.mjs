@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+
+const text = await readFile(new URL('../dist/server/index.js', import.meta.url), 'utf8');
+const worker = (await import('data:text/javascript;base64,' + Buffer.from(text).toString('base64'))).default;
+const origin = 'https://dashboard.example.test';
+const teamToken = 'team-token-for-local-mock-only-12345678901234567890';
+const account = 'act_100001';
+const entities = new Map();
+const idByEdge = { campaigns: '100002', adsets: '100003', adcreatives: '100004', ads: '100005' };
+
+globalThis.fetch = async (resource, options = {}) => {
+  const url = new URL(resource);
+  assert.equal(url.hostname, 'graph.facebook.com');
+  assert.equal(options.headers.authorization, 'Bearer ' + teamToken);
+  const path = url.pathname.replace(/^\/v\d+\.\d+\//, '');
+  if (options.method === 'POST') {
+    const body = Object.fromEntries(options.body);
+    const edge = path.split('/')[1];
+    if (edge) {
+      const id = idByEdge[edge];
+      entities.set(id, { ...body, id, account_id: '100001', effective_status: body.status });
+      return Response.json({ id });
+    }
+    Object.assign(entities.get(path), body, body.status && { effective_status: body.status });
+    return Response.json({ success: true });
+  }
+  if (path === 'me') return Response.json({ id: '200002', name: 'Fixture system user' });
+  if (path === 'me/permissions') return Response.json({ data: [{ permission: 'ads_management', status: 'granted' }] });
+  if (path === 'me/adaccounts') return Response.json({ data: [{ id: account, name: 'Fixture account', currency: 'VND', account_status: 1 }] });
+  if (path === account) return Response.json({ id: path, currency: 'VND', account_status: 1 });
+  if (path === '300001') return Response.json({ id: path });
+  if (path === account + '/campaigns') return Response.json({ data: [...entities.values()].filter(item => item.objective) });
+  if (entities.has(path)) return Response.json(entities.get(path));
+  throw new Error('Unexpected fixture path ' + path);
+};
+
+function d1() {
+  const db = new DatabaseSync(':memory:');
+  const statement = (sql, args = []) => ({
+    sql, args,
+    bind: (...values) => statement(sql, values),
+    all: async () => ({ results: db.prepare(sql).all(...args) }),
+    run: async () => { db.prepare(sql).run(...args); return { success: true }; }
+  });
+  return {
+    raw: db,
+    prepare: sql => statement(sql),
+    batch: async statements => statements.map(item => { db.prepare(item.sql).run(...item.args); return { success: true }; })
+  };
+}
+
+const db = d1();
+const env = {
+  AUTH_SESSION_SECRET: 'fixture-with-no-production-credentials',
+  DASHBOARD_ADMIN_EMAIL: 'admin@example.test', DASHBOARD_ADMIN_PASSWORD: 'fixture-admin',
+  DASHBOARD_MEMBER_EMAIL: 'member@example.test', DASHBOARD_MEMBER_PASSWORD: 'fixture-member',
+  META_MANAGE_TOKEN: teamToken, DB: db
+};
+
+async function call(path, { data, cookies, source = origin, environment = env } = {}) {
+  const headers = new Headers({ origin: source });
+  if (cookies) headers.set('cookie', cookies);
+  if (data) headers.set('content-type', 'application/json');
+  return worker.fetch(new Request(origin + path, { method: data ? 'POST' : 'GET', headers, body: data && JSON.stringify(data) }), environment);
+}
+const cookie = response => response.headers.get('set-cookie').split(';')[0];
+const login = (email, password, environment = env) => call('/api/auth/login', { data: { email, password }, environment });
+const me = async cookies => (await (await call('/api/auth/me', { cookies })).json()).user;
+
+const admin = cookie(await login(env.DASHBOARD_ADMIN_EMAIL, env.DASHBOARD_ADMIN_PASSWORD));
+const member = cookie(await login(env.DASHBOARD_MEMBER_EMAIL, env.DASHBOARD_MEMBER_PASSWORD));
+assert.equal((await call('/api/users')).status, 401);
+assert.equal((await call('/api/users', { cookies: member })).status, 403);
+assert.equal((await call('/api/users', { cookies: admin, source: 'https://other.example.test', data: { action: 'create', username: 'ducanh', name: 'Đức Anh' } })).status, 403);
+assert.equal((await call('/api/users', { cookies: admin, data: { action: 'create', username: 'Đức Anh', name: 'Đức Anh' } })).status, 400);
+
+const created = await call('/api/users', { cookies: admin, data: { action: 'create', username: 'ducanh', name: 'Đức Anh' } });
+assert.equal(created.status, 201);
+const { password } = await created.json();
+assert.equal(password.length, 14);
+assert.equal((await call('/api/users', { cookies: admin, data: { action: 'create', username: 'ducanh', name: 'Other' } })).status, 409);
+const stored = db.raw.prepare('SELECT * FROM dashboard_users WHERE username = ?').get('ducanh');
+assert.equal(JSON.stringify(stored).includes(password), false);
+
+assert.equal((await login('ducanh', 'wrong-password')).status, 401);
+const signIn = await login('DucAnh', password);
+assert.equal(signIn.status, 200);
+assert.deepEqual((await signIn.json()).user, { email: 'ducanh', role: 'ua', name: 'Đức Anh' });
+const ua = cookie(signIn);
+assert.deepEqual(await me(ua), { email: 'ducanh', role: 'ua', name: 'Đức Anh' });
+assert.equal((await call('/api/users', { cookies: ua })).status, 403);
+assert.equal((await call('/api/meta-activity', { cookies: ua })).status, 403);
+
+assert.deepEqual(await (await call('/api/meta/session', { cookies: ua })).json(), { connected: true, shared: true, name: 'Fixture system user' });
+const input = {
+  requestId: crypto.randomUUID(), account, name: 'V004 | VN | test', goal: 'APP_INSTALLS', appId: '300002',
+  storeUrl: 'https://play.google.com/store/apps/details?id=com.example.install', countries: ['VN'],
+  ageMin: 18, ageMax: 65, budgetLevel: 'adset', budgetType: 'daily_budget', budget: '100000',
+  bidStrategy: 'LOWEST_COST_WITHOUT_CAP', media: 'image', pageId: '300001', imageHashes: ['1234567890abcdef'],
+  headline: 'Install the app', message: 'Fixture body'
+};
+const campaign = await call('/api/meta/create', { cookies: ua, data: input });
+assert.equal(campaign.status, 201);
+assert.equal(entities.get('100002').name, input.name);
+assert.equal((await call('/api/meta/create', { cookies: ua, data: input })).status, 201);
+const listed = await (await call('/api/meta/campaigns?account=' + account, { cookies: ua })).json();
+assert.equal(listed.rows[0].created_by, 'Đức Anh');
+const toggled = await call('/api/meta/update', { cookies: member, data: { account, type: 'campaign', id: '100002', action: 'status', status: 'ACTIVE', confirm: true, requestId: crypto.randomUUID() } });
+assert.equal(toggled.status, 200);
+
+const activity = await (await call('/api/meta-activity', { cookies: admin })).json();
+assert.deepEqual(activity.rows.map(row => [row.username, row.action, row.campaign_id]), [
+  [env.DASHBOARD_MEMBER_EMAIL, 'turn_on', '100002'],
+  ['ducanh', 'create', '100002']
+]);
+assert.equal(activity.rows[1].name, 'Đức Anh');
+assert.equal(activity.rows[1].detail.name, input.name);
+const filtered = await (await call('/api/meta-activity?username=ducanh', { cookies: admin })).json();
+assert.deepEqual(filtered.rows.map(row => row.action), ['create']);
+
+const reset = await call('/api/users', { cookies: admin, data: { action: 'reset', username: 'ducanh' } });
+const fresh = (await reset.json()).password;
+assert.notEqual(fresh, password);
+assert.equal((await login('ducanh', password)).status, 401);
+assert.equal((await login('ducanh', fresh)).status, 200);
+
+assert.equal((await call('/api/users', { cookies: admin, data: { action: 'active', username: 'ducanh', active: false } })).status, 200);
+assert.equal(await me(ua), null);
+assert.equal((await call('/api/meta/session', { cookies: ua })).status, 401);
+assert.equal((await login('ducanh', fresh)).status, 401);
+assert.equal((await call('/api/users', { cookies: admin, data: { action: 'active', username: 'ducanh', active: true } })).status, 200);
+assert.deepEqual(await me(ua), { email: 'ducanh', role: 'ua', name: 'Đức Anh' });
+const list = await (await call('/api/users', { cookies: admin })).json();
+assert.deepEqual(list.users.map(user => [user.username, user.name, user.active]), [['ducanh', 'Đức Anh', 1]]);
+assert.equal(JSON.stringify(list).includes('password'), false);
+
+const noDb = { ...env, DB: undefined };
+assert.equal((await login('ducanh', fresh, noDb)).status, 401);
+assert.equal((await call('/api/users', { cookies: admin, environment: noDb })).status, 409);
+assert.equal((await login(env.DASHBOARD_MEMBER_EMAIL, env.DASHBOARD_MEMBER_PASSWORD, noDb)).status, 200);
+
+const html = await (await call('/', { cookies: admin })).text();
+assert.match(html, /data-view="users"/);
+assert.match(html, /id="users-create"/);
+assert.match(html, /const usersPanel = /);
+console.log('UA accounts: create, login, lock, reset, admin-only access and Meta activity log passed.');
