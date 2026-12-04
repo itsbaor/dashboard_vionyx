@@ -21,6 +21,20 @@
   .meta-token-guide code{font-size:.94em}
   .meta-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;min-width:0}
   .meta-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .meta-feedback{margin:0 0 12px}.meta-feedback:empty{display:none}
+  .meta-team{display:inline-flex;align-items:center;gap:7px;padding:8px 12px;border-radius:20px;background:#eaf8f3;border:1px solid #d5f0e7;color:#168866;font-size:11px;font-weight:700;white-space:nowrap}
+  .meta-team::before{content:'';width:7px;height:7px;border-radius:50%;background:#18a77f;box-shadow:0 0 0 3px #18a77f1c}
+  .meta-team[hidden],.meta-toolbar [hidden]{display:none!important}
+  .meta-toolbar{display:flex;align-items:center;gap:8px;margin-top:16px}
+  .meta-account-picker{position:relative;flex:1 1 440px;min-width:0;display:flex}
+  .meta-account-trigger{flex:1;width:100%;min-width:0;height:42px;text-align:left;display:flex;align-items:center;font-size:13px;font-weight:700;color:#2e3f57}
+  .meta-account-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .meta-account-menu{width:min(560px,92vw)}
+  .meta-account-menu .app-picker-option span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .meta-account-menu .app-picker-option:disabled{opacity:.45;cursor:not-allowed}
+  .meta-toolbar-search{flex:1 1 280px;min-width:0;height:42px;border:1px solid #e1e7f0;border-radius:10px;padding:0 12px;background:#fff;color:#2e3f57;font:600 13px 'DM Sans';box-shadow:0 2px 5px #13243b08}
+  .meta-toolbar #meta-status-filter{flex:0 0 160px;height:42px;font-size:13px;font-weight:700;color:#2e3f57}
+  @media(max-width:820px){.meta-toolbar{flex-wrap:wrap}.meta-account-picker{flex-basis:100%}.meta-toolbar #meta-status-filter{flex:1 1 140px}}
   .meta-grid label .meta-note{font-weight:400;font-size:13px}
   .meta-grid.meta-account-grid{grid-template-columns:minmax(0,1fr) minmax(0,2fr)}
   .meta-grid label,.meta-field{display:grid;gap:5px;min-width:0;font-size:14px;font-weight:600}
@@ -91,9 +105,9 @@
   }
 </style>
 <section class="view" id="meta-campaigns">
-  <section class="card meta-card">
+  <p id="meta-feedback" class="meta-status meta-feedback" role="status"></p>
+  <section class="card meta-card" id="meta-connection-card">
     <div class="meta-top"><h2>Meta connection</h2><button class="btn" type="button" id="meta-disconnect" hidden>Disconnect</button></div>
-    <p id="meta-feedback" class="meta-status" role="status"></p>
     <div id="meta-entry">
       <div class="meta-connection-tabs" id="meta-connection-tabs" role="tablist" aria-label="Kết nối tài khoản Meta">
         <button id="meta-connect-tab" class="btn" type="button" role="tab" aria-selected="true" aria-controls="meta-connect-panel">Kết nối Meta</button>
@@ -123,19 +137,23 @@
     <section class="card meta-card meta-account-strip">
       <div class="meta-top meta-studio-heading">
         <div><h2 class="meta-studio-title" id="meta-studio-heading" tabindex="-1">Campaign manager</h2><p class="meta-note" id="meta-studio-description">Choose an ad account to view its campaigns.</p></div>
-        <div class="meta-buttons"><button class="btn" type="button" id="meta-refresh">Refresh campaigns</button><button class="btn primary" type="button" id="meta-new">New campaign</button><button class="btn" type="button" id="meta-manager-return" hidden>Back to campaigns</button></div>
+        <div class="meta-buttons"><span class="meta-team" id="meta-team" hidden></span><button class="btn" type="button" id="meta-refresh">Refresh campaigns</button><button class="btn primary" type="button" id="meta-new">New campaign</button><button class="btn" type="button" id="meta-manager-return" hidden>Back to campaigns</button></div>
       </div>
-      <div class="meta-grid meta-account-grid">
-        <label>Find ad account<input id="meta-account-search" type="search" placeholder="Account name or ID" autocomplete="off" spellcheck="false"></label>
-        <label>Ad account<select id="meta-account"></select></label>
+      <div class="meta-toolbar" role="toolbar" aria-label="Ad account and campaign filters">
+        <div class="meta-account-picker" id="meta-account-picker">
+          <button type="button" class="select meta-account-trigger" id="meta-account-btn" aria-haspopup="listbox" aria-expanded="false"><span class="meta-account-label" id="meta-account-label">Select an ad account</span></button>
+          <div class="app-picker-menu meta-account-menu" id="meta-account-menu" hidden>
+            <input type="search" class="app-picker-search" id="meta-account-search" placeholder="Search account name or ID…" autocomplete="off" spellcheck="false" aria-label="Search ad accounts">
+            <div class="app-picker-list" id="meta-account-list" role="listbox" aria-label="Ad accounts"></div>
+          </div>
+          <select id="meta-account" hidden aria-hidden="true" tabindex="-1"></select>
+        </div>
+        <input id="meta-search" class="meta-toolbar-search" type="search" placeholder="Find campaign name or ID" aria-label="Find campaigns on this page">
+        <select id="meta-status-filter" class="select" aria-label="Campaign status"><option value="">All statuses</option><option value="ACTIVE">On</option><option value="PAUSED">Off</option><option value="OTHER">Other</option></select>
       </div>
     </section>
     <section class="card meta-card" id="meta-manager">
-      <div class="meta-grid meta-filters">
-        <label>Find on this page<input id="meta-search" type="search" placeholder="Campaign name or ID"></label>
-        <label>Status<select id="meta-status-filter"><option value="">All statuses</option><option value="ACTIVE">On</option><option value="PAUSED">Off</option><option value="OTHER">Other</option></select></label>
-      </div>
-      <div id="meta-scope" class="meta-buttons meta-scope" style="margin:12px 0"></div>
+      <div id="meta-scope" class="meta-buttons meta-scope" style="margin:0 0 12px"></div>
       <div class="meta-table"><table role="table" aria-label="Meta campaigns"><thead role="rowgroup"><tr role="row"><th role="columnheader" class="meta-name" scope="col">Name</th><th role="columnheader" scope="col">Delivery</th><th role="columnheader" scope="col">Budget</th><th role="columnheader" class="meta-actions" scope="col">Actions</th></tr></thead><tbody id="meta-rows" role="rowgroup"></tbody></table></div>
       <div class="meta-buttons" style="margin-top:12px"><button class="btn" type="button" id="meta-prev" hidden>Previous page</button><button class="btn" type="button" id="meta-next" hidden>Next page</button></div>
     </section>

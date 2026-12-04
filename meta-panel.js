@@ -77,18 +77,69 @@ const metaPanel = (() => {
     item.addEventListener('click', handler);
     return item;
   }
-  function renderAccounts() {
+  let accountActive = 0;
+  const accountLabel = item => (item.name || item.id) + ' · ' + item.id.slice(4);
+  const accountOff = item => Number(item.account_status) !== 1;
+  function accountMatches() {
     const query = get('account-search').value.trim().toLowerCase();
-    const selected = get('account').value;
-    const matches = item => !query || `${item.name || ''} ${item.id}`.toLowerCase().includes(query);
-    const shown = accounts
-      .filter(item => item.id === selected || matches(item))
-      .map(item => ({ ...item, label: (item.name || item.id) + ' · ' + item.id.slice(4) }));
-    optionList(get('account'), shown, 'id', 'label', query
-      ? `${accounts.filter(matches).length} of ${accounts.length} accounts match`
-      : `Select an ad account (${accounts.length})`);
+    return accounts
+      .filter(item => !query || `${item.name || ''} ${item.id}`.toLowerCase().includes(query))
+      .sort((a, b) => accountOff(a) - accountOff(b));
+  }
+  function renderAccounts() {
+    const placeholder = `Select an ad account (${accounts.length})`;
+    optionList(get('account'), accounts.map(item => ({ ...item, label: accountLabel(item) })), 'id', 'label', placeholder);
+    const chosen = current();
+    get('account-label').textContent = chosen ? accountLabel(chosen) : placeholder;
+    if (get('account-menu').hidden) return;
+    const shown = accountMatches().slice(0, 300);
+    accountActive = Math.min(accountActive, Math.max(shown.length - 1, 0));
+    const list = get('account-list');
+    list.replaceChildren(...shown.map((item, index) => {
+      const option = document.createElement('button');
+      option.type = 'button';
+      option.className = 'app-picker-option' + (index === accountActive ? ' active' : '');
+      option.setAttribute('role', 'option');
+      option.setAttribute('aria-selected', String(item.id === get('account').value));
+      option.disabled = accountOff(item);
+      const name = document.createElement('span');
+      name.textContent = item.name || item.id;
+      const detail = document.createElement('small');
+      detail.textContent = [item.id.slice(4), item.currency, accountOff(item) ? 'unavailable' : ''].filter(Boolean).join(' · ');
+      option.append(name, detail);
+      option.onclick = () => chooseAccount(item.id);
+      return option;
+    }));
+    if (!shown.length) {
+      const empty = document.createElement('div');
+      empty.className = 'app-picker-empty';
+      empty.textContent = 'No ad account matches.';
+      list.append(empty);
+    }
+    list.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
+  }
+  function toggleAccounts(open) {
+    get('account-menu').hidden = !open;
+    get('account-btn').setAttribute('aria-expanded', String(open));
+    if (!open) return;
+    get('account-search').value = '';
+    accountActive = Math.max(0, accountMatches().findIndex(item => item.id === get('account').value));
+    renderAccounts();
+    get('account-search').focus();
+  }
+  function chooseAccount(id) {
+    toggleAccounts(false);
+    get('account-btn').focus();
+    if (get('account').value === id) return;
+    get('account').value = id;
+    renderAccounts();
+    setupAccount();
   }
   function connection(session) {
+    const team = Boolean(session.connected && session.shared);
+    get('connection-card').hidden = team;
+    get('team').hidden = !team;
+    get('team').textContent = team ? 'Team Meta · ' + session.name : '';
     get('entry').hidden = session.connected;
     get('disconnect').hidden = !session.connected || Boolean(session.shared);
     get('workspace').hidden = !session.connected;
@@ -98,6 +149,8 @@ const metaPanel = (() => {
       accounts = []; rows = []; trail = []; cursors = ['']; next = ''; loadedAccount = '';
       get('account-search').value = '';
       get('account').replaceChildren();
+      toggleAccounts(false);
+      renderAccounts();
       get('rows').replaceChildren();
       for (const key of ['pageId', 'imageHash', 'thumbnailHash', 'videoId', 'creativeId']) field(key).replaceChildren();
       apps = [];
@@ -105,7 +158,7 @@ const metaPanel = (() => {
       closeEditor();
       showStudio(false);
       message('');
-    } else message(session.shared ? 'Using the team Meta connection (' + session.name + ').' : 'Connected as ' + session.name + '.');
+    } else message(session.shared ? '' : 'Connected as ' + session.name + '.');
   }
   const connectionTabs = [get('connect-tab'), get('guide-tab')];
   function selectConnectionTab(selected, focus = false) {
@@ -136,6 +189,7 @@ const metaPanel = (() => {
       renderAccounts();
       if (!current() && accounts.filter(item => Number(item.account_status) === 1).length === 1) {
         get('account').value = accounts.find(item => Number(item.account_status) === 1).id;
+        renderAccounts();
       }
       if (current()) await setupAccount();
       else { render(); syncStudioButtons(); }
@@ -429,6 +483,8 @@ const metaPanel = (() => {
     get('manager-return').hidden = !builder;
     get('refresh').hidden = builder;
     get('new').hidden = builder;
+    get('search').hidden = builder;
+    get('status-filter').hidden = builder;
     get('studio-heading').textContent = builder ? 'Create app campaign' : 'Campaign manager';
     get('studio-description').textContent = builder
       ? 'Set up Android App Promotion in the selected ad account.'
@@ -527,7 +583,27 @@ const metaPanel = (() => {
     connection({ connected: false });
   });
   get('account').onchange = setupAccount;
-  get('account-search').oninput = renderAccounts;
+  get('account-btn').onclick = () => toggleAccounts(get('account-menu').hidden);
+  get('account-search').oninput = () => { accountActive = 0; renderAccounts(); };
+  get('account-search').onkeydown = event => {
+    const shown = accountMatches().slice(0, 300);
+    if (event.key === 'Escape') { event.preventDefault(); toggleAccounts(false); get('account-btn').focus(); return; }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (!shown.length) return;
+      accountActive = (accountActive + (event.key === 'ArrowDown' ? 1 : -1) + shown.length) % shown.length;
+      renderAccounts();
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const item = shown[accountActive];
+      if (item && !accountOff(item)) chooseAccount(item.id);
+    }
+  };
+  document.addEventListener('click', event => {
+    if (!get('account-menu').hidden && !get('account-picker').contains(event.target)) toggleAccounts(false);
+  });
   get('app-pick').onchange = pickApp;
   get('search').oninput = () => render();
   get('status-filter').onchange = () => render();
