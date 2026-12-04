@@ -183,8 +183,11 @@ assert.equal((await (await call('/api/media/list?kind=video&account=' + account,
 const before = session;
 assert.deepEqual(await (await call('/api/meta/push', { cookies: member, data: { account, mediaId: id } })).json(), { done: true, kind: 'video', id: '400100' });
 assert.equal(session, before);
-// A throttled check of the existing copy is reported, never treated as "gone" and uploaded a second time.
+// A recent copy is trusted without a Meta call, even while Meta throttles reads.
 throttleReads = true;
+assert.deepEqual(await (await call('/api/meta/push', { cookies: member, data: { account, mediaId: id } })).json(), { done: true, kind: 'video', id: '400100' });
+// An older copy is checked; a throttled check is reported, never treated as "gone" and uploaded a second time.
+sqlite.prepare('UPDATE media_meta SET created_at = created_at - ?').run(31 * 86400000);
 const throttled = await call('/api/meta/push', { cookies: member, data: { account, mediaId: id } });
 assert.equal(throttled.status, 429);
 const throttledBody = await throttled.json();

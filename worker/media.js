@@ -324,9 +324,12 @@ async function metaPush(env, token, account, input, origin = '') {
   await mediaReady(env);
   const row = await mediaRow(env, input.mediaId);
   if (row.status !== 'ready') throw metaError('This file is still uploading to the library.', 409);
-  const known = await env.DB.prepare('SELECT meta_id FROM media_meta WHERE media_id = ? AND account_id = ?').bind(row.id, account).first();
+  const known = await env.DB.prepare('SELECT meta_id, created_at FROM media_meta WHERE media_id = ? AND account_id = ?').bind(row.id, account).first();
   if (known && !input.upload) {
     if (row.kind === 'image') return { done: true, kind: 'image', hash: known.meta_id };
+    // A copy made in the last 30 days is trusted without asking Meta (each check costs a call of the app's
+    // hourly limit, and copying a batch again used to check every file).
+    if (Date.now() - Number(known.created_at) < 30 * 86400000) return { done: true, kind: 'video', id: known.meta_id };
     // Only a video Meta says is gone is uploaded again; a throttled or failed check is reported instead.
     const alive = await metaGraph(token, known.meta_id, { params: { fields: 'id' } }).catch(error => {
       if (error.status === 400) return null;

@@ -525,6 +525,20 @@ async function metaTeamSession(env) {
   const token = env.META_MANAGE_TOKEN || env.META_SPEND_TOKEN;
   if (!token) return null;
   if (metaTeamCache?.token === token && metaTeamCache.until > Date.now()) return metaTeamCache.session;
+  // Every worker instance used to re-check the token with Meta (2 calls each, every 10 minutes). Those calls
+  // count against the app's hourly Meta limit, so a good check is shared through D1 for 6 hours instead.
+  const key = await metaTeamKey(token);
+  if (env.DB) {
+    try {
+      await env.DB.prepare('CREATE TABLE IF NOT EXISTS meta_team_check (key TEXT PRIMARY KEY, session TEXT NOT NULL, until INTEGER NOT NULL)').run();
+      const row = await env.DB.prepare('SELECT session, until FROM meta_team_check WHERE key = ?').bind(key).first();
+      if (row && row.until > Date.now()) {
+        const shared = { ...JSON.parse(row.session), token, shared: true };
+        metaTeamCache = { token, session: shared, error: '', until: Date.now() + META_TEAM_TTL };
+        return shared;
+      }
+    } catch {}
+  }
   let session = null, ttl = META_TEAM_TTL, error = '';
   try {
     const [identity, permissions] = await Promise.all([
@@ -544,7 +558,15 @@ async function metaTeamSession(env) {
     }
   }
   metaTeamCache = { token, session, error, until: Date.now() + ttl };
+  if (session && ttl === META_TEAM_TTL && env.DB) {
+    await env.DB.prepare('INSERT OR REPLACE INTO meta_team_check (key, session, until) VALUES (?, ?, ?)')
+      .bind(key, JSON.stringify({ id: session.id, name: session.name }), Date.now() + 6 * 3600000).run().catch(() => {});
+  }
   return session;
+}
+async function metaTeamKey(token) {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('vionyx-team:' + token)));
+  return [...digest.slice(0, 16)].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
 const META_EDIT_FIELDS = ['name', 'budget', 'bid', 'start', 'end', 'countries', 'ageMin', 'ageMax', 'gender', 'creativeId'];
@@ -683,6 +705,7 @@ async function metaRoute(request, env, user) {
     const status = error.status || 502;
     if (team && status === 401) {
       metaTeamCache = null;
+      if (env.DB) await env.DB.prepare('DELETE FROM meta_team_check WHERE key = ?').bind(await metaTeamKey(team.token)).run().catch(() => {});
       return json({ error: 'The team Meta token is no longer valid. Ask an admin to replace it.' }, 503);
     }
     return new Response(JSON.stringify({ error: error.status ? error.message : 'Unable to complete the Meta request.', ...(error.retryAfter && { retry_after: error.retryAfter }) }), {
