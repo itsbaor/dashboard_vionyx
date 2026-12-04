@@ -168,22 +168,30 @@ async function metaVideoStatus(token, ids, fields = 'status,picture,length,thumb
   return rows;
 }
 // Polling many videos: one read of the account's newest videos covers most of them, so Meta's rate limit is not hit.
-async function metaVideoPoll(token, account, ids) {
+// Reading a video by its own ID counts against the app-wide Meta limit (about 200 calls an hour for a system user);
+// reading the ad account's video list counts against that account's much larger limit. So the list comes first.
+async function metaVideosFromAccount(token, account, ids, fields, pages = 4, accept = () => true) {
   const found = new Map();
   let after = '';
-  for (let page = 0; page < 2 && found.size < ids.length; page++) {
-    const batch = await metaEdge(token, account + '/advideos', 'id,picture,length,status', after);
-    for (const video of batch.rows) if (ids.includes(String(video.id))) found.set(String(video.id), metaVideoRow(video));
+  for (let page = 0; page < pages && found.size < ids.length; page++) {
+    const batch = await metaEdge(token, account + '/advideos', fields, after);
+    for (const video of batch.rows) if (ids.includes(String(video.id)) && accept(video)) found.set(String(video.id), video);
     if (!batch.next) break;
     after = batch.next;
   }
-  const rest = ids.filter(id => !found.has(id)).slice(0, 10);
+  return found;
+}
+async function metaVideoPoll(token, account, ids) {
+  const found = new Map([...await metaVideosFromAccount(token, account, ids, 'id,picture,length,status')].map(([id, video]) => [id, metaVideoRow(video)]));
+  const rest = ids.filter(id => !found.has(id)).slice(0, 3);
   for (const video of await metaVideoStatus(token, rest, 'status,picture,length')) found.set(video.id, (({ thumbnails, ...row }) => row)(video));
   return ids.filter(id => found.has(id)).map(id => found.get(id));
 }
 // Videos must be processed before an ad can use them; each video's preferred Meta thumbnail is used unless one image was chosen for all.
-async function metaVideoThumbnails(token, spec) {
-  const videos = await metaVideoStatus(token, spec.videos);
+async function metaVideoThumbnails(token, spec, account) {
+  const listed = account ? await metaVideosFromAccount(token, account, spec.videos, 'id,picture,length,status,thumbnails{uri,is_preferred}', 4, video => video.thumbnails?.data?.length).catch(() => new Map()) : new Map();
+  const fromList = [...listed.values()].map(video => ({ ...metaVideoRow(video), thumbnails: video.thumbnails.data }));
+  const videos = fromList.concat(await metaVideoStatus(token, spec.videos.filter(id => !listed.has(String(id)))));
   const failed = videos.filter(video => video.state === 'error'), waiting = videos.filter(video => !video.ready && video.state !== 'error');
   if (failed.length) throw metaError(`Meta could not process ${failed.length} video${failed.length === 1 ? '' : 's'} (${failed.map(video => video.id).join(', ')}). Remove ${failed.length === 1 ? 'it' : 'them'} from this ad, or upload the file again.`, 409);
   if (waiting.length) throw metaError(`${waiting.length} video${waiting.length === 1 ? ' is' : 's are'} still processing on Meta. Try again in a few minutes.`, 409);
@@ -402,7 +410,7 @@ async function metaCreate(session, account, input) {
   try {
     if (spec.creatives.length) {
       await metaGraph(token, spec.creatives[0].object_story_spec.page_id, { params: { fields: 'id' } });
-      if (spec.videos.length) await metaVideoThumbnails(token, spec);
+      if (spec.videos.length) await metaVideoThumbnails(token, spec, account);
     } else {
       const existing = await metaGraph(token, spec.creativeId, { params: { fields: 'id,account_id' } });
       if ('act_' + existing.account_id !== account) throw metaError('Creative belongs to another ad account.', 403);
