@@ -422,7 +422,7 @@ const mediaLibrary = (() => {
       }
     };
     const pending = [...jobs];
-    await Promise.all(Array.from({ length: Math.min(2, pending.length) }, async () => { while (pending.length) await work(pending.shift()); }));
+    await Promise.all(Array.from({ length: Math.min(4, pending.length) }, async () => { while (pending.length) await work(pending.shift()); }));
     const status = get('copy-status');
     status.dataset.error = String(Boolean(failed));
     status.replaceChildren(failed ? `${failed} lượt copy lỗi, xem chi tiết ở trên. ` : 'Đã copy xong. Video cần vài phút để Meta xử lý, sau đó vào Ads Manager → Add media → Video là thấy. ');

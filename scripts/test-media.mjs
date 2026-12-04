@@ -36,6 +36,7 @@ const r2 = {
     };
   },
   async put(key, body) { objects.set(key, await bytesOf(body)); },
+  async head(key) { const data = objects.get(key); return data ? { size: data.length } : null; },
   async get(key, options = {}) {
     const data = objects.get(key);
     if (!data) return null;
@@ -53,7 +54,7 @@ const r2 = {
 
 // ---- fake Meta: chunked video upload in ~16 MB steps, image upload, video existence
 const metaVideos = new Map();
-let session = null, failNextTransfer = false, throttleReads = false;
+let session = null, failNextTransfer = false, throttleReads = false, linkMode = 'fail', linkUrl = '', linkFetched = null;
 globalThis.fetch = async (resource, options = {}) => {
   const url = new URL(resource);
   assert.equal(url.hostname, 'graph.facebook.com');
@@ -62,6 +63,16 @@ globalThis.fetch = async (resource, options = {}) => {
     const body = options.body instanceof FormData ? options.body : new URLSearchParams(options.body);
     if (path === account + '/adimages') return Response.json({ images: { 'x.jpg': { hash: 'abcdef0123456789' } } });
     assert.equal(path, account + '/advideos');
+    if (body.get('file_url')) {
+      // Meta downloads the file itself from the signed link.
+      linkUrl = body.get('file_url');
+      if (linkMode === 'fail') return Response.json({ error: { code: 100, message: 'Unable to fetch the file from the URL.' } }, { status: 400 });
+      const download = await worker.fetch(new Request(linkUrl), env);
+      assert.equal(download.status, 200);
+      linkFetched = Buffer.from(await download.arrayBuffer());
+      assert.equal(body.get('name'), 'Quick clip.mp4');
+      return Response.json({ id: '400200' });
+    }
     const phase = body.get('upload_phase');
     if (phase === 'start') {
       session = { id: '777001', video: '400100', size: Number(body.get('file_size')), data: [] };
@@ -170,6 +181,31 @@ const imageStart = await (await call('/api/media/upload/start', { cookies: membe
 const imagePart = await (await call(`/api/media/upload/part?id=${imageStart.id}&part=1`, { method: 'PUT', cookies: member, body: image, headers: { 'content-length': String(image.length) } })).json();
 assert.equal((await call('/api/media/upload/complete', { cookies: member, data: { id: imageStart.id, parts: [imagePart] } })).status, 200);
 assert.deepEqual(await (await call('/api/meta/push', { cookies: member, data: { account, mediaId: imageStart.id } })).json(), { done: true, kind: 'image', hash: 'abcdef0123456789' });
+
+// Fast path: Meta pulls the video from a signed one-hour link in a single call.
+linkMode = 'ok';
+const small = Buffer.from('small-video-bytes-for-the-link');
+const smallStart = await (await call('/api/media/upload/start', { cookies: member, data: { name: 'Quick clip.mp4', type: 'video/mp4', size: small.length } })).json();
+const smallPart = await (await call(`/api/media/upload/part?id=${smallStart.id}&part=1`, { method: 'PUT', cookies: member, body: small, headers: { 'content-length': String(small.length) } })).json();
+assert.equal((await call('/api/media/upload/complete', { cookies: member, data: { id: smallStart.id, parts: [smallPart] } })).status, 200);
+const sessionBefore = session;
+assert.deepEqual(await (await call('/api/meta/push', { cookies: member, data: { account, mediaId: smallStart.id } })).json(), { done: true, kind: 'video', id: '400200' });
+assert.equal(session, sessionBefore);
+assert.ok(linkFetched.equals(small));
+assert.match(linkUrl, new RegExp('^' + origin + '/media-link/' + smallStart.id + '/\\d{13}/[\\w-]+/Quick_clip\\.mp4$'));
+const linkHead = await worker.fetch(new Request(linkUrl, { method: 'HEAD' }), env);
+assert.equal(linkHead.headers.get('content-length'), String(small.length));
+const forged = linkUrl.split('/');
+forged[6] = forged[6].replace(/^./, c => c === 'A' ? 'B' : 'A');
+assert.equal((await worker.fetch(new Request(forged.join('/')), env)).status, 403);
+const otherFile = linkUrl.replace(smallStart.id, id);
+assert.equal((await worker.fetch(new Request(otherFile), env)).status, 403);
+const realNow = Date.now;
+Date.now = () => realNow() + 2 * 3600000;
+assert.equal((await worker.fetch(new Request(linkUrl), env)).status, 403);
+Date.now = realNow;
+linkMode = 'fail';
+assert.equal((await call('/api/media/delete', { cookies: member, data: { id: smallStart.id } })).status, 200);
 
 // The library page: every kind with the accounts each file is on, detail, preview with seeking, download and rename.
 const all = (await (await call('/api/media/list?kind=all', { cookies: member })).json()).rows;

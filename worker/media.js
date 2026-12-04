@@ -122,22 +122,7 @@ async function mediaRoute(request, env, user) {
     // Original file for preview (supports Range so videos can seek) or download.
     if (method === 'GET' && path.startsWith('file/')) {
       const row = await mediaRow(env, path.slice('file/'.length));
-      if (row.status !== 'ready') throw mediaError('This file is still uploading.', 409);
-      const wanted = request.headers.get('range');
-      const object = await env.MEDIA.get(mediaKey(row.id), wanted ? { range: request.headers } : {});
-      if (!object) throw mediaError('The library file is missing.', 404);
-      const headers = { ...SECURITY_HEADERS, 'content-type': row.type, 'accept-ranges': 'bytes', 'cache-control': 'private, max-age=3600' };
-      if (url.searchParams.get('download') === '1') headers['content-disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(row.name)}`;
-      const range = object.range;
-      if (wanted && range) {
-        const offset = 'suffix' in range ? object.size - range.suffix : range.offset || 0;
-        const length = 'suffix' in range ? range.suffix : range.length ?? object.size - offset;
-        headers['content-range'] = `bytes ${offset}-${offset + length - 1}/${object.size}`;
-        headers['content-length'] = String(length);
-        return new Response(object.body, { status: 206, headers });
-      }
-      headers['content-length'] = String(object.size);
-      return new Response(object.body, { headers });
+      return mediaServe(request, env, row, url.searchParams.get('download') === '1');
     }
     if (method === 'POST' && path === 'rename') {
       const input = await mediaJson(request);
@@ -233,7 +218,58 @@ async function mediaRoute(request, env, user) {
 // Copies one library item into an ad account. Images go up in one request. Videos use Meta's
 // chunked upload; each call moves as many chunks as fit in ~20 s and returns where it stopped,
 // so the browser keeps calling until done (a 4 GB file never has to fit in one request).
-async function metaPush(env, token, account, input) {
+async function mediaServe(request, env, row, download = false) {
+  if (row.status !== 'ready') throw mediaError('This file is still uploading.', 409);
+  const headers = { ...SECURITY_HEADERS, 'content-type': row.type, 'accept-ranges': 'bytes', 'cache-control': 'private, max-age=3600' };
+  if (download) headers['content-disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(row.name)}`;
+  if (request.method === 'HEAD') {
+    const head = await env.MEDIA.head(mediaKey(row.id));
+    if (!head) throw mediaError('The library file is missing.', 404);
+    headers['content-length'] = String(head.size);
+    return new Response(null, { headers });
+  }
+  const wanted = request.headers.get('range');
+  const object = await env.MEDIA.get(mediaKey(row.id), wanted ? { range: request.headers } : {});
+  if (!object) throw mediaError('The library file is missing.', 404);
+  const range = object.range;
+  if (wanted && range) {
+    const offset = 'suffix' in range ? object.size - range.suffix : range.offset || 0;
+    const length = 'suffix' in range ? range.suffix : range.length ?? object.size - offset;
+    headers['content-range'] = `bytes ${offset}-${offset + length - 1}/${object.size}`;
+    headers['content-length'] = String(length);
+    return new Response(object.body, { status: 206, headers });
+  }
+  headers['content-length'] = String(object.size);
+  return new Response(object.body, { headers });
+}
+
+// A signed, one-hour link to one library file, so Meta can download a video itself (fast) instead of the
+// worker pushing it chunk by chunk. Only the holder of the link can read that one file until it expires.
+const MEDIA_LINK_TTL = 3600000;
+const mediaLinkPayload = (id, exp) => new TextEncoder().encode(`vionyx-media-link:${id}:${exp}`);
+async function mediaLink(env, origin, row) {
+  const exp = Date.now() + MEDIA_LINK_TTL;
+  const signature = await crypto.subtle.sign('HMAC', await hmacKey(env), mediaLinkPayload(row.id, exp));
+  const file = encodeURIComponent(row.name.replace(/[^\w.-]+/g, '_').slice(-80) || 'video.mp4');
+  return `${origin}/media-link/${row.id}/${exp}/${base64url(new Uint8Array(signature))}/${file}`;
+}
+async function mediaLinkRoute(request, env) {
+  try {
+    if (!['GET', 'HEAD'].includes(request.method)) throw mediaError('Method not allowed.', 405);
+    await mediaReady(env);
+    const [, , id, exp, signature] = new URL(request.url).pathname.split('/');
+    let valid = false;
+    if (MEDIA_ID.test(id || '') && /^\d{13}$/.test(exp || '') && Number(exp) > Date.now() && /^[\w-]{20,100}$/.test(signature || '')) {
+      valid = await crypto.subtle.verify('HMAC', await hmacKey(env), fromBase64url(signature), mediaLinkPayload(id, exp));
+    }
+    if (!valid) throw mediaError('This link is invalid or has expired.', 403);
+    return await mediaServe(request, env, await mediaRow(env, id));
+  } catch (error) {
+    return json({ error: error.status ? error.message : 'Unable to read this file.' }, error.status || 500);
+  }
+}
+
+async function metaPush(env, token, account, input, origin = '') {
   await mediaReady(env);
   const row = await mediaRow(env, input.mediaId);
   if (row.status !== 'ready') throw metaError('This file is still uploading to the library.', 409);
@@ -261,6 +297,20 @@ async function metaPush(env, token, account, input) {
     return { done: true, kind: 'image', hash: image.hash };
   }
   let state = input.upload;
+  // Fast path: Meta downloads the file from a signed link in one call. If Meta cannot (link blocked,
+  // unsupported file), the chunked upload below still works. Auth and rate-limit errors are reported as is.
+  if (!state && origin && !input.chunked) {
+    try {
+      const made = await metaGraph(token, account + '/advideos', { body: { file_url: await mediaLink(env, origin, row), name: row.name, title: row.name }, timeout: 90000 });
+      if (metaId(made.id)) {
+        await remember(made.id);
+        return { done: true, kind: 'video', id: String(made.id) };
+      }
+    } catch (error) {
+      if ([401, 403, 429].includes(error.status)) throw error;
+      console.warn('Meta file_url copy failed, using chunked upload', JSON.stringify({ media: row.id, status: error.status, message: String(error.message || '').slice(0, 200) }));
+    }
+  }
   if (!state) {
     const started = await metaGraph(token, account + '/advideos', { body: { upload_phase: 'start', file_size: row.size } });
     state = { session: String(started.upload_session_id || ''), video: String(started.video_id || ''), start: Number(started.start_offset), end: Number(started.end_offset) };

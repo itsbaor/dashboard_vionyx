@@ -49,7 +49,7 @@ const META_THROTTLE_HINTS = {
   613: 'Meta (#613): đang gọi API quá nhanh. Đợi vài phút rồi thử lại.'
 };
 
-async function metaGraph(token, path, { params = {}, body } = {}) {
+async function metaGraph(token, path, { params = {}, body, timeout = 15000 } = {}) {
   const url = new URL(path, META_GRAPH);
   url.search = new URLSearchParams(params);
   const headers = { authorization: 'Bearer ' + token, accept: 'application/json' };
@@ -61,7 +61,7 @@ async function metaGraph(token, path, { params = {}, body } = {}) {
       method: body ? 'POST' : 'GET', headers, redirect: 'manual',
       body: body && new URLSearchParams(Object.entries(body).map(([key, value]) =>
         [key, typeof value === 'object' ? JSON.stringify(value) : String(value)])),
-      signal: AbortSignal.timeout(15000)
+      signal: AbortSignal.timeout(timeout)
     });
   } catch {
     throw metaError(body
@@ -598,7 +598,7 @@ async function metaRoute(request, env, user) {
         return json({ entity, ...await metaEdge(token, entity.id + (child === 'adset' ? '/adsets' : '/ads'), META_FIELDS[child], after) });
       }
     }
-    if (method === 'POST' && path === 'push') return json(await metaPush(env, token, account, input));
+    if (method === 'POST' && path === 'push') return json(await metaPush(env, token, account, input, url.origin));
     if (method === 'POST' && path === 'create') {
       const result = await metaRunOnce(session, input.requestId, async () => {
         const outcome = await metaCreate(session, account, input);

@@ -815,7 +815,7 @@ const metaPanel = (() => {
     libState.set(row.id, { pushing: true, progress: 0 });
     pushing++;
     pushQueue.push({ row, kind, account: current()?.id });
-    while (pushWorkers < 2 && pushQueue.length) runPushes();
+    while (pushWorkers < 4 && pushQueue.length) runPushes();
   }
   async function runPushes() {
     pushWorkers++;
