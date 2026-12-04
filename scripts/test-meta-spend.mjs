@@ -313,11 +313,17 @@ const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9,
   const fresh = await get('date=2026-11-20&utc_offset=%2B07:00&fresh=1');
   assert.equal(fresh.headers.get('x-edge-cache'), 'MISS');
   assert.equal(adjustQueries.length, before + 2);
+  // Jump just past the next midnight in UTC+7 (sign in again there, since sessions last 8 hours).
+  const RealDate = Date, day = 86400000, shift = day - (RealDate.now() + 7 * 3600000) % day + 60000;
+  globalThis.Date = class extends RealDate { constructor(...args) { super(...(args.length ? args : [RealDate.now() + shift])); } static now() { return RealDate.now() + shift; } };
+  const nextDay = await get('date=2026-11-20&utc_offset=%2B07:00', { cookie: await session(worker, env) });
+  globalThis.Date = RealDate;
+  assert.equal(nextDay.headers.get('x-edge-cache'), 'MISS', 'relative periods roll over at midnight');
   assert.equal((await get('date=2026-11-20&utc_offset=%2B07:00', {})).status, 401, 'no session never reads the cache');
   assert.equal((await get('date=nope&utc_offset=%2B07:00')).status, 400);
   assert.equal((await get('date=nope&utc_offset=%2B07:00')).headers.get('x-edge-cache'), 'MISS', 'errors are not cached');
   delete globalThis.caches;
-  console.log('edge cache: shared per query, fresh=1 bypasses, needs a session, skips errors');
+  console.log('edge cache: shared per query, new key each report day, fresh=1 bypasses, needs a session, skips errors');
 }
 
 console.log('Meta spend alignment tests passed');

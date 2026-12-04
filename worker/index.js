@@ -134,7 +134,8 @@ function edgeTtl(url,off){
 async function edgeCached(request,env,ctx){
   const url=new URL(request.url),cache=globalThis.caches?.default;
   if(request.method!=='GET'||!cache||!EDGE_CACHED.has(url.pathname)||!await readSession(request,env))return routeRequest(request,env,ctx);
-  const params=[...url.searchParams].filter(([k])=>k!=='fresh').sort(([a],[b])=>a<b?-1:a>b?1:0);
+  // Relative periods (today, yesterday, 7/30 days) change meaning at midnight, so the key carries the report day.
+  const params=[...url.searchParams].filter(([k])=>k!=='fresh'&&k!=='_day').concat([['_day',dateInZone(0,parseUtcOffset(url.searchParams.get('utc_offset'),DEFAULT_UTC_OFFSET))]]).sort(([a],[b])=>a<b?-1:a>b?1:0);
   const key=new Request(`${url.origin}/__edge/v1${url.pathname}?${new URLSearchParams(params)}`);
   if(url.searchParams.get('fresh')!=='1'){
     const hit=await cache.match(key).catch(()=>null);
