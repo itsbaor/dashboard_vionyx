@@ -558,9 +558,10 @@ async function metaTeamSession(env) {
     }
   }
   metaTeamCache = { token, session, error, until: Date.now() + ttl };
-  if (session && ttl === META_TEAM_TTL && env.DB) {
+  // A good check holds 6 hours; a throttled one 30 minutes, so instances stop asking Meta while the app is over its limit.
+  if (session && env.DB) {
     await env.DB.prepare('INSERT OR REPLACE INTO meta_team_check (key, session, until) VALUES (?, ?, ?)')
-      .bind(key, JSON.stringify({ id: session.id, name: session.name }), Date.now() + 6 * 3600000).run().catch(() => {});
+      .bind(key, JSON.stringify({ id: session.id, name: session.name }), Date.now() + (ttl === META_TEAM_TTL ? 6 * 3600000 : 1800000)).run().catch(() => {});
   }
   return session;
 }
