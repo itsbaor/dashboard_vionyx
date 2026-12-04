@@ -106,7 +106,9 @@ globalThis.fetch = async (resource, options = {}) => {
   if (path === 'me/permissions') return Response.json({ data: [{ permission: 'ads_management', status: 'granted' }] });
   if (path === account || path === account2) return Response.json({ id: path, currency: 'USD', account_status: 1 });
   if (url.searchParams.get('fields') === 'source' && metaVideos.has(path)) return Response.json({ id: path, source: `https://video.xx.fbcdn.net/v/${path}.mp4?oh=sig` });
-  if (throttleReads) return Response.json({ error: { code: 80004, message: 'There have been too many calls to this ad-account.' } }, { status: 400 });
+  if (throttleReads) return Response.json({ error: { code: 80004, message: 'There have been too many calls to this ad-account.' } }, { status: 400, headers: {
+    'x-business-use-case-usage': JSON.stringify({ 100001: [{ type: 'ads_management', call_count: 100, total_cputime: 12, total_time: 30, estimated_time_to_regain_access: 12 }] }),
+    'x-ad-account-usage': JSON.stringify({ acc_id_util_pct: 100, reset_time_duration: 300, ads_api_access_tier: 'development_access' }) } });
   if (metaVideos.has(path)) return Response.json({ id: path });
   throw new Error('Unexpected fixture path ' + path);
 };
@@ -183,8 +185,15 @@ assert.deepEqual(await (await call('/api/meta/push', { cookies: member, data: { 
 assert.equal(session, before);
 // A throttled check of the existing copy is reported, never treated as "gone" and uploaded a second time.
 throttleReads = true;
-assert.equal((await call('/api/meta/push', { cookies: member, data: { account, mediaId: id } })).status, 429);
+const throttled = await call('/api/meta/push', { cookies: member, data: { account, mediaId: id } });
+assert.equal(throttled.status, 429);
+const throttledBody = await throttled.json();
+assert.equal(throttledBody.retry_after, 720);
+assert.match(throttledBody.error, /khoảng 12 phút/);
 throttleReads = false;
+const log = sqlite.prepare('SELECT path, code, usage FROM meta_error_log ORDER BY at DESC LIMIT 1').get();
+assert.equal(log.code, 80004);
+assert.equal(JSON.parse(log.usage).tier, 'development_access');
 assert.equal(session, before);
 
 // Images upload in one part and are copied with adimages.

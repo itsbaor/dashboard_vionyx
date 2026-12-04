@@ -116,13 +116,14 @@ const VionyxLibrary = (() => {
       try {
         const response = await fetch('/api/meta/push', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ account, mediaId: item.id, ...(upload && { upload }) }) });
         data = await response.json().catch(() => ({}));
-        if (!response.ok) throw Object.assign(new Error(data.error || 'Copy failed.'), { status: response.status });
+        if (!response.ok) throw Object.assign(new Error(data.error || 'Copy failed.'), { status: response.status, retryAfter: Number(data.retry_after) || 0 });
       } catch (error) {
         const transient = !error.status || error.status === 429 || error.status >= 500;
-        if (!transient || ++failures > 8) throw error;
+        if (!transient || ++failures > (error.status === 429 ? 30 : 8)) throw error;
         if (error.status === 429) {
           const hold = cooldown.get(account);
-          if (!hold || hold.until < Date.now() + 30000) cooldown.set(account, { until: Date.now() + 60000 * Math.min(failures, 3), reason: error.message });
+          const wait = error.retryAfter ? error.retryAfter * 1000 : 60000 * Math.min(failures, 3);
+          if (!hold || hold.until < Date.now() + wait / 2) cooldown.set(account, { until: Date.now() + wait, reason: error.message });
           continue;
         }
         retry = error.message;
@@ -141,7 +142,7 @@ const VionyxLibrary = (() => {
     }
   }
   const waitText = (seconds, throttled) => !seconds ? 'Đang chờ lượt…'
-    : throttled ? `Meta giới hạn tốc độ acc này, tự chạy tiếp sau ${seconds}s` : `Mạng/Meta chập chờn, tự thử lại sau ${seconds}s`;
+    : throttled ? `Meta giới hạn tốc độ acc này, tự chạy tiếp sau ${seconds > 90 ? Math.ceil(seconds / 60) + ' phút' : seconds + 's'}` : `Mạng/Meta chập chờn, tự thử lại sau ${seconds}s`;
   return { megabytes, clock, probe, upload, post, check, copy, waitText };
 })();
 

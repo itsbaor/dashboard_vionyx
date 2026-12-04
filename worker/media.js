@@ -414,11 +414,15 @@ async function metaGraphForm(token, path, fields, file) {
   }
   if (response.status >= 300 && response.status < 400) throw metaError('Meta returned an unexpected upload redirect.', 502);
   const payload = await response.json().catch(() => ({}));
+  const usage = metaUsage(response.headers);
+  if (usage) metaLastUsage = usage;
   if (!response.ok || payload.error) {
     const error = payload.error || {};
-    console.warn('Meta upload error', JSON.stringify({ path, phase: fields.upload_phase, http: response.status, code: error.code, subcode: error.error_subcode, message: String(error.message || '').replaceAll(token, '[redacted]').slice(0, 300) }));
+    const message = String(error.message || '').replaceAll(token, '[redacted]').slice(0, 300);
+    console.warn('Meta upload error', JSON.stringify({ path, phase: fields.upload_phase, http: response.status, code: error.code, subcode: error.error_subcode, message }));
+    await metaLogError({ path: `${path} (${fields.upload_phase})`, code: error.code, subcode: error.error_subcode, message, usage });
     const throttled = META_THROTTLE_HINTS[error.code] || (error.code === 80004 && 'Meta (#80004): ad account đang bị giới hạn số lần gọi API. Đợi vài phút rồi thử lại.');
-    if (throttled) throw metaError(throttled, 429);
+    if (throttled) throw metaThrottle(throttled, usage);
     const detail = String(error.error_user_msg || error.message || 'Meta rejected this upload.').replaceAll(token, '[redacted]').slice(0, 450);
     throw metaError(detail, error.code === 190 ? 401 : response.status === 429 ? 429 : response.status >= 500 ? 502 : 400);
   }

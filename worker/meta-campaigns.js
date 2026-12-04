@@ -49,6 +49,43 @@ const META_THROTTLE_HINTS = {
   613: 'Meta (#613): đang gọi API quá nhanh. Đợi vài phút rồi thử lại.'
 };
 
+// Meta reports how much of each rate limit is used in response headers. They say which access tier the app
+// has, and how long a throttled ad account has to wait, so a copy waits exactly that long instead of guessing.
+let metaLastUsage = null, metaLogDb = null, metaLogReady = null;
+function metaUsage(headers) {
+  const read = name => { try { return JSON.parse(headers.get(name) || 'null'); } catch { return null; } };
+  const account = read('x-ad-account-usage'), business = read('x-business-use-case-usage'), app = read('x-app-usage');
+  const cases = business ? Object.values(business).flat().filter(Boolean) : [];
+  const regainMinutes = Math.max(0, ...cases.map(item => Number(item.estimated_time_to_regain_access) || 0));
+  const usage = {
+    tier: account?.ads_api_access_tier || '',
+    account_pct: Number(account?.acc_id_util_pct) || 0,
+    reset_seconds: Number(account?.reset_time_duration) || 0,
+    business: cases.map(item => ({ type: item.type, calls: item.call_count, cpu: item.total_cputime, time: item.total_time, regain_minutes: item.estimated_time_to_regain_access })),
+    app: app ? { calls: app.call_count, cpu: app.total_cputime, time: app.total_time } : null,
+    regain_seconds: regainMinutes * 60
+  };
+  return account || business || app ? usage : null;
+}
+async function metaLogError(entry) {
+  if (!metaLogDb) return;
+  try {
+    metaLogReady ||= metaLogDb.prepare('CREATE TABLE IF NOT EXISTS meta_error_log (at INTEGER NOT NULL, path TEXT, code INTEGER, subcode INTEGER, message TEXT, usage TEXT)').run();
+    await metaLogReady;
+    await metaLogDb.prepare('INSERT INTO meta_error_log (at, path, code, subcode, message, usage) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(Date.now(), entry.path, entry.code ?? null, entry.subcode ?? null, String(entry.message || '').slice(0, 300), JSON.stringify(entry.usage || null)).run();
+    if (Math.random() < 0.05) await metaLogDb.prepare('DELETE FROM meta_error_log WHERE at < ?').bind(Date.now() - 7 * 86400000).run();
+  } catch {
+    metaLogReady = null;
+  }
+}
+function metaThrottle(message, usage) {
+  const wait = Math.max(usage?.regain_seconds || 0, usage?.reset_seconds || 0);
+  const error = metaError(message + (wait ? ` Meta cho chạy lại sau khoảng ${Math.ceil(wait / 60)} phút.` : ''), 429);
+  error.retryAfter = Math.min(3600, Math.max(30, wait || 60));
+  return error;
+}
+
 async function metaGraph(token, path, { params = {}, body, timeout = 15000 } = {}) {
   const url = new URL(path, META_GRAPH);
   url.search = new URLSearchParams(params);
@@ -72,11 +109,15 @@ async function metaGraph(token, path, { params = {}, body, timeout = 15000 } = {
     throw metaError('Meta returned an unexpected redirect. Try again later.', 502);
   }
   const payload = await response.json().catch(() => ({}));
+  const usage = metaUsage(response.headers);
+  if (usage) metaLastUsage = usage;
   if (!response.ok || payload.error || !Object.keys(payload).length) {
     const error = payload.error || {};
-    console.warn('Meta error', JSON.stringify({ path: url.pathname, http: response.status, code: error.code, subcode: error.error_subcode, type: error.type, message: String(error.message || '').replaceAll(token, '[redacted]').slice(0, 300) }));
+    const message = String(error.message || '').replaceAll(token, '[redacted]').slice(0, 300);
+    console.warn('Meta error', JSON.stringify({ path: url.pathname, http: response.status, code: error.code, subcode: error.error_subcode, type: error.type, message }));
+    await metaLogError({ path: url.pathname.replace(/^\/v[\d.]+\//, '') + (body?.file_url ? ' (file_url)' : body?.upload_phase ? ` (${body.upload_phase})` : ''), code: error.code, subcode: error.error_subcode, message, usage });
     const throttled = META_THROTTLE_HINTS[error.code] || (error.code === 80004 && 'Meta (#80004): ad account đang bị giới hạn số lần gọi API. Đợi vài phút rồi thử lại.');
-    if (throttled) throw metaError(throttled, 429);
+    if (throttled) throw metaThrottle(throttled, usage);
     const detail = String(error.error_user_msg || error.message || 'Meta rejected this request.')
       .replaceAll(token, '[redacted]').slice(0, 450);
     throw metaError(detail + (error.error_subcode ? ` (Meta ${error.error_subcode})` : ''),
@@ -515,6 +556,7 @@ async function metaRoute(request, env, user) {
   if (!['GET', 'POST'].includes(method)) return json({ error: 'Method not allowed.' }, 405);
   if (method === 'POST' && request.headers.get('origin') !== url.origin) return json({ error: 'Invalid request origin.' }, 403);
   let team = null;
+  metaLogDb = env.DB || null;
   try {
     team = await metaTeamSession(env);
     if (team && ['connect', 'disconnect'].includes(path) && method === 'POST') {
@@ -539,6 +581,18 @@ async function metaRoute(request, env, user) {
     if (path === 'session' && method === 'GET') return json({ connected: Boolean(session), shared: Boolean(team), name: session?.name || '', team_error: team ? '' : metaTeamCache?.error || '' });
     if (!session) return json({ error: 'Connect your Meta account first.' }, 401);
     const token = session.token;
+    // Read-only check of the rate limits for one ad account, plus the recent Meta errors.
+    if (path === 'limits' && method === 'GET') {
+      const account = String(url.searchParams.get('account') || '');
+      if (!/^act_\d{5,32}$/.test(account)) throw metaError('Choose an ad account.');
+      metaLastUsage = null;
+      const [app] = await Promise.all([
+        metaGraph(token, 'app', { params: { fields: 'id,name' } }).catch(error => ({ error: error.message })),
+        metaGraph(token, account, { params: { fields: 'id' } })
+      ]);
+      const recent = env.DB ? await env.DB.prepare('SELECT at, path, code, subcode, message, usage FROM meta_error_log ORDER BY at DESC LIMIT 30').all().then(result => result.results).catch(() => []) : [];
+      return json({ app, usage: metaLastUsage, recent });
+    }
     if (path === 'upload' && method === 'POST') {
       const declared = Number(request.headers.get('content-length') || 0);
       if (declared > 52 * 1024 * 1024) throw metaError('Upload is over the 50 MB per-file limit.', 413);
@@ -631,7 +685,8 @@ async function metaRoute(request, env, user) {
       metaTeamCache = null;
       return json({ error: 'The team Meta token is no longer valid. Ask an admin to replace it.' }, 503);
     }
-    return json({ error: error.status ? error.message : 'Unable to complete the Meta request.' }, status,
-      status === 401 ? { 'set-cookie': metaCookie('', 0) } : {});
+    return new Response(JSON.stringify({ error: error.status ? error.message : 'Unable to complete the Meta request.', ...(error.retryAfter && { retry_after: error.retryAfter }) }), {
+      status, headers: { ...SECURITY_HEADERS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...(status === 401 && { 'set-cookie': metaCookie('', 0) }) }
+    });
   }
 }
