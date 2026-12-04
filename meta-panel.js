@@ -12,6 +12,9 @@ const metaPanel = (() => {
   let stage = 0, reached = 0;
   let loadedAccount = '';
   let apps = [];
+  const mediaInfo = new Map();
+  let uploading = 0, pollTimer = 0;
+  const MEDIA_LIMIT = 20;
   const current = () => accounts.find(row => row.id === get('account').value);
   const rootScope = () => trail.at(-1);
   const rowType = () => !rootScope() ? 'campaign' : rootScope().type === 'campaign' ? 'adset' : 'ad';
@@ -153,6 +156,7 @@ const metaPanel = (() => {
       renderAccounts();
       get('rows').replaceChildren();
       for (const key of ['pageId', 'imageHash', 'thumbnailHash', 'videoId', 'creativeId']) field(key).replaceChildren();
+      mediaInfo.clear();
       apps = [];
       get('app-pick').replaceChildren(new Option('Select an ad account first', ''));
       closeEditor();
@@ -227,6 +231,8 @@ const metaPanel = (() => {
     const changed = (account?.id || '') !== loadedAccount;
     if (changed) {
       for (const key of ['pageId', 'imageHash', 'thumbnailHash', 'videoId', 'creativeId']) field(key).replaceChildren();
+      mediaInfo.clear();
+      get('upload-queue').replaceChildren();
       loadedAccount = account?.id || '';
     }
     for (const label of form.querySelectorAll('.meta-currency')) label.textContent = account ? '(' + account.currency + ')' : '';
@@ -269,16 +275,21 @@ const metaPanel = (() => {
     const mode = field('media').value;
     const tasks = mode === 'existing'
       ? [['creativeId', 'assets', 'existing', 'id', 'name', 'Select a creative']]
-      : [['pageId', 'pages', '', 'id', 'name', 'Select a Page'], [mode === 'video' ? 'thumbnailHash' : 'imageHash', 'assets', 'image', 'hash', 'name', 'Select image assets']];
-    if (mode === 'video') tasks.push(['videoId', 'assets', 'video', 'id', 'title', 'Select a video']);
+      : [['pageId', 'pages', '', 'id', 'name', 'Select a Page'], [mode === 'video' ? 'thumbnailHash' : 'imageHash', 'assets', 'image', 'hash', 'name', mode === 'video' ? 'Auto · each video uses its own Meta thumbnail' : 'Images']];
+    if (mode === 'video') tasks.push(['videoId', 'assets', 'video', 'id', 'title', 'Videos']);
     const results = await Promise.allSettled(tasks.map(task => collect(task[1], { account, type: task[2] })));
     if (generation !== assetGeneration || current()?.id !== account) return;
     results.forEach((result, index) => {
-      const [key, , , id, name, placeholder] = tasks[index];
-      optionList(field(key), result.status === 'fulfilled' ? result.value : [], id, name,
-        result.status === 'fulfilled' && !result.value.length ? 'No assets returned' : placeholder);
+      const [key, , kind, id, name, placeholder] = tasks[index];
+      const items = result.status === 'fulfilled' ? result.value : [];
+      if (key === 'imageHash' || key === 'videoId') {
+        for (const item of items) mediaInfo.set(kind + ':' + item[id], { ...mediaInfo.get(kind + ':' + item[id]), ...item });
+      }
+      optionList(field(key), items, id, name,
+        result.status === 'fulfilled' && !items.length && key !== 'thumbnailHash' ? 'No assets returned' : placeholder);
     });
-    if (mode === 'video') optionList(field('imageHash'), [], 'hash', 'name', 'Images are used as video thumbnails');
+    renderMedia();
+    pollVideos(true);
     const failure = results.find(item => item.status === 'rejected');
     if (failure) message('Could not load all Meta assets. ' + failure.reason.message, true, 'create-result');
   }
@@ -460,15 +471,13 @@ const metaPanel = (() => {
     field('end').required = field('budgetType').value === 'lifetime_budget';
     get('placement-field').hidden = field('placementMode').value !== 'manual';
     const mode = field('media').value;
-    for (const key of ['page', 'ig', 'image', 'headline', 'description', 'copy']) get(key + '-field').hidden = mode === 'existing';
+    for (const key of ['page', 'ig', 'media', 'headline', 'description', 'copy']) get(key + '-field').hidden = mode === 'existing';
     get('existing-field').hidden = mode !== 'existing';
-    get('video-field').hidden = mode !== 'video';
     get('thumbnail-field').hidden = mode !== 'video';
-    for (const key of ['pageId', 'imageHash', 'headline', 'message']) field(key).required = mode !== 'existing';
+    for (const key of ['pageId', 'headline', 'message']) field(key).required = mode !== 'existing';
     field('creativeId').required = mode === 'existing';
-    field('videoId').required = mode === 'video';
-    field('thumbnailHash').required = mode === 'video';
-    field('imageHash').required = mode === 'image';
+    for (const key of ['imageHash', 'videoId', 'thumbnailHash']) field(key).required = false;
+    renderMedia();
   }
   function syncStudioButtons() {
     get('new').disabled = busy || !current();
@@ -554,6 +563,14 @@ const metaPanel = (() => {
         const start = field('start').value, end = field('end').value;
         if (end && Date.parse(end) <= Math.max(Date.now(), Date.parse(start) || 0)) throw new Error('End time must be in the future and after the start.');
       }
+      if (index === 3 && field('media').value !== 'existing') {
+        const chosen = mediaChosen();
+        if (uploading) throw new Error('Wait for the uploads to finish.');
+        if (!chosen.length) throw new Error(mediaKind() === 'video' ? 'Select at least one video.' : 'Select at least one image.');
+        if (chosen.length > MEDIA_LIMIT) throw new Error(`Select up to ${MEDIA_LIMIT} per campaign.`);
+        const waiting = mediaKind() === 'video' ? chosen.filter(option => !mediaInfo.get('video:' + option.value)?.ready).length : 0;
+        if (waiting) { pollVideos(true); throw new Error(`${waiting} video${waiting === 1 ? ' is' : 's are'} still processing on Meta. This page checks every few seconds; continue once ${waiting === 1 ? 'it is' : 'they are'} ready.`); }
+      }
       if (index === 2) {
         const selected = countries(field('countries').value), excluded = countries(field('excludedCountries').value);
         if (selected.length > 70 || selected.some(code => !/^[A-Z]{2}$/.test(code)) || excluded.length > 70 || excluded.some(code => !/^[A-Z]{2}$/.test(code))) throw new Error('Use two-letter country codes such as VN, US, or GB.');
@@ -621,11 +638,167 @@ const metaPanel = (() => {
     };
   });
   get('load-assets').onclick = () => loadAssets();
+  const mediaKind = () => field('media').value === 'video' ? 'video' : 'image';
+  const mediaSelect = () => field(mediaKind() === 'video' ? 'videoId' : 'imageHash');
+  const mediaChosen = () => [...mediaSelect().selectedOptions].filter(option => option.value);
+  const clock = seconds => seconds ? Math.floor(seconds / 60) + ':' + String(Math.round(seconds % 60)).padStart(2, '0') : '';
+  function mediaCount() {
+    const kind = mediaKind(), chosen = mediaChosen();
+    const waiting = kind === 'video' ? chosen.filter(option => !mediaInfo.get('video:' + option.value)?.ready).length : 0;
+    get('media-count').textContent = `${chosen.length} selected · ${chosen.length} ad${chosen.length === 1 ? '' : 's'}` + (waiting ? ` · ${waiting} processing` : '') + (chosen.length > MEDIA_LIMIT ? ` · max ${MEDIA_LIMIT}` : '');
+    get('media-count').dataset.error = String(chosen.length > MEDIA_LIMIT);
+  }
+  function mediaTile(option, kind) {
+    const info = mediaInfo.get(kind + ':' + option.value) || {};
+    const tile = document.createElement('button');
+    tile.type = 'button';
+    tile.className = 'meta-media-item';
+    tile.title = option.text;
+    tile.setAttribute('aria-pressed', String(option.selected));
+    const thumb = document.createElement('span');
+    thumb.className = 'meta-media-thumb';
+    if (info.thumb) {
+      const image = document.createElement('img');
+      image.loading = 'lazy'; image.alt = ''; image.src = info.thumb;
+      image.onerror = () => { image.remove(); thumb.prepend(kind === 'video' ? '▶' : '▧'); };
+      thumb.append(image);
+    } else thumb.textContent = kind === 'video' ? '▶' : '▧';
+    if (kind === 'video') {
+      const badge = document.createElement('span');
+      badge.className = 'meta-media-badge';
+      badge.dataset.state = info.ready ? 'ready' : info.state === 'error' ? 'error' : 'processing';
+      badge.textContent = info.ready ? (clock(info.length) || 'Ready') : info.state === 'error' ? 'Error' : 'Processing…';
+      thumb.append(badge);
+    }
+    const name = document.createElement('span');
+    name.className = 'meta-media-name';
+    name.textContent = option.text;
+    tile.append(thumb, name);
+    tile.onclick = () => {
+      option.selected = !option.selected;
+      tile.setAttribute('aria-pressed', String(option.selected));
+      mediaCount();
+    };
+    return tile;
+  }
+  function renderMedia() {
+    const kind = mediaKind(), query = get('media-search').value.trim().toLowerCase();
+    const options = [...mediaSelect().options].filter(option => option.value);
+    const shown = options.filter(option => !query || option.text.toLowerCase().includes(query) || option.value.includes(query));
+    get('media-title').textContent = kind === 'video' ? 'Videos' : 'Images';
+    get('media-upload').accept = kind === 'video' ? 'video/mp4,video/quicktime' : 'image/jpeg,image/png';
+    get('drop-text').textContent = kind === 'video'
+      ? 'Drop videos here or click to upload · MP4 or MOV up to 50 MB · each video becomes one ad'
+      : 'Drop images here or click to upload · JPG or PNG up to 50 MB · each image becomes one ad';
+    const grid = get('media-grid');
+    grid.replaceChildren(...shown.slice(0, 400).map(option => mediaTile(option, kind)));
+    if (!shown.length) {
+      const empty = document.createElement('div');
+      empty.className = 'meta-media-empty';
+      empty.textContent = !current() ? 'Select an ad account first.' : options.length ? 'Nothing matches this search.' : `No ${kind === 'video' ? 'videos' : 'images'} in this ad account yet. Upload some above.`;
+      grid.append(empty);
+    }
+    mediaCount();
+  }
+  function uploadFile(file, account, row) {
+    return new Promise((resolve, reject) => {
+      const request = new XMLHttpRequest();
+      request.open('POST', '/api/meta/upload');
+      request.responseType = 'json';
+      request.upload.onprogress = event => { if (event.lengthComputable) row.bar.value = Math.round(event.loaded * 90 / event.total); };
+      request.upload.onload = () => { row.bar.value = 90; row.state.textContent = 'Sending to Meta…'; };
+      request.onload = () => request.status >= 200 && request.status < 300 ? resolve(request.response || {}) : reject(new Error(request.response?.error || 'Meta upload failed.'));
+      request.onerror = () => reject(new Error('Network error while uploading.'));
+      const payload = new FormData();
+      payload.append('account', account);
+      payload.append('file', file, file.name);
+      request.send(payload);
+    });
+  }
+  function queueRow(file) {
+    const row = document.createElement('div');
+    row.className = 'meta-upload-row';
+    const name = document.createElement('span'); name.textContent = file.name;
+    const bar = document.createElement('progress'); bar.max = 100; bar.value = 0;
+    const state = document.createElement('small'); state.textContent = 'Waiting…';
+    row.append(name, bar, state);
+    get('upload-queue').append(row);
+    return { row, bar, state };
+  }
+  async function uploadMedia(files) {
+    const account = current()?.id;
+    if (!account || !files.length) return;
+    const kind = mediaKind(), select = mediaSelect();
+    const types = kind === 'video' ? ['video/mp4', 'video/quicktime'] : ['image/jpeg', 'image/png'];
+    const jobs = files.map(file => ({ file, row: queueRow(file) }));
+    uploading += jobs.length;
+    const work = async ({ file, row }) => {
+      try {
+        if (!types.includes(file.type)) throw new Error(kind === 'video' ? 'Use an MP4 or MOV video.' : 'Use a JPG or PNG image.');
+        if (file.size > 50 * 1024 * 1024) throw new Error('Over the 50 MB limit.');
+        row.state.textContent = 'Uploading…';
+        const result = await uploadFile(file, account, row);
+        if (current()?.id !== account) return;
+        const value = kind === 'video' ? result.id : result.hash;
+        if (!value) throw new Error('Meta did not return the asset.');
+        mediaInfo.set(kind + ':' + value, kind === 'video' ? { state: 'processing', ready: false } : { thumb: URL.createObjectURL(file) });
+        let option = [...select.options].find(item => item.value === value);
+        if (!option) { option = new Option(file.name, value); select.add(option, 1); }
+        option.selected = mediaChosen().length < MEDIA_LIMIT;
+        row.bar.value = 100;
+        row.state.textContent = kind === 'video' ? 'Uploaded · processing' : 'Uploaded';
+        renderMedia();
+      } catch (error) {
+        row.state.textContent = error.message;
+        row.state.dataset.error = 'true';
+      } finally {
+        uploading--;
+      }
+    };
+    const pending = [...jobs];
+    await Promise.all(Array.from({ length: Math.min(3, pending.length) }, async () => { while (pending.length) await work(pending.shift()); }));
+    if (kind === 'video') pollVideos(true);
+  }
+  async function pollVideos(soon = false) {
+    clearTimeout(pollTimer);
+    const account = current()?.id;
+    const waiting = () => [...field('videoId').options].map(option => option.value)
+      .filter(id => id && mediaInfo.has('video:' + id) && !mediaInfo.get('video:' + id).ready && mediaInfo.get('video:' + id).state !== 'error');
+    if (!account || !waiting().length) return;
+    if (soon) { pollTimer = setTimeout(() => pollVideos(), 4000); return; }
+    try {
+      const data = await api('video-status', { account, ids: waiting().slice(0, 50).join(',') });
+      if (current()?.id !== account) return;
+      for (const video of data.rows) {
+        const key = 'video:' + video.id, known = mediaInfo.get(key) || {};
+        mediaInfo.set(key, { ...known, ready: video.ready, state: video.state, length: video.length || known.length, thumb: video.thumb || known.thumb });
+      }
+      if (mediaKind() === 'video') renderMedia();
+    } catch {}
+    if (waiting().length) pollTimer = setTimeout(() => pollVideos(), 6000);
+  }
+  get('media-search').oninput = renderMedia;
+  get('media-all').onclick = () => {
+    const query = get('media-search').value.trim().toLowerCase();
+    let room = MEDIA_LIMIT - mediaChosen().length;
+    for (const option of mediaSelect().options) {
+      if (!option.value || option.selected || room <= 0) continue;
+      if (query && !option.text.toLowerCase().includes(query) && !option.value.includes(query)) continue;
+      option.selected = true; room--;
+    }
+    renderMedia();
+  };
+  get('media-none').onclick = () => { for (const option of mediaSelect().options) option.selected = false; renderMedia(); };
+  get('media-upload').onchange = event => { const files = [...event.target.files]; event.target.value = ''; uploadMedia(files); };
+  const drop = get('drop');
+  drop.ondragover = event => { event.preventDefault(); drop.classList.add('dragging'); };
+  drop.ondragleave = () => drop.classList.remove('dragging');
+  drop.ondrop = event => { event.preventDefault(); drop.classList.remove('dragging'); uploadMedia([...event.dataTransfer.files]); };
   async function uploadAssets(kind, files, statusId = kind + '-upload-list') {
     const list = get(statusId);
     list.textContent = 'Uploading ' + files.length + ' file(s) to Meta…';
     list.dataset.error = 'false';
-    const select = field(kind === 'image' ? 'imageHash' : 'videoId');
+    const select = field('thumbnailHash');
     try {
       const uploaded = [];
       for (const file of files) {
@@ -638,21 +811,13 @@ const metaPanel = (() => {
         if (!response.ok) throw new Error(result.error || 'Meta upload failed.');
         uploaded.push({ value: kind === 'image' ? result.hash : result.id, label: file.name });
       }
-      for (const asset of uploaded) {
-        const option = new Option(asset.label + ' · uploaded', asset.value, true, true);
-        select.add(option);
-      }
+      for (const asset of uploaded) select.add(new Option(asset.label + ' · uploaded', asset.value, true, true));
       list.textContent = 'Uploaded ' + uploaded.length + ' file(s).';
-      if (kind === 'image' && field('media').value === 'video') {
-        for (const asset of uploaded) field('thumbnailHash').add(new Option(asset.label + ' · uploaded', asset.value));
-      }
     } catch (error) {
       list.textContent = error.message;
       list.dataset.error = 'true';
     }
   }
-  get('image-upload').onchange = event => { if (event.target.files.length) uploadAssets('image', [...event.target.files]); event.target.value = ''; };
-  get('video-upload').onchange = event => { if (event.target.files.length) uploadAssets('video', [...event.target.files]); event.target.value = ''; };
   get('thumbnail-upload').onchange = event => { if (event.target.files.length) uploadAssets('image', [...event.target.files], 'thumbnail-upload-list'); event.target.value = ''; };
   get('next').onclick = () => { if (next) { cursors.push(next); loadRows(); } };
   get('prev').onclick = () => { if (cursors.length > 1) { cursors.pop(); loadRows(); } };

@@ -104,6 +104,29 @@ async function metaGraphUpload(token, path, file) {
   return payload;
 }
 
+const metaVideoRow = video => {
+  const state = String(video?.status?.video_status || '');
+  return { id: String(video?.id || ''), title: video?.title || '', thumb: video?.picture || '', length: Number(video?.length) || 0, state: state || 'unknown', ready: state === 'ready' };
+};
+async function metaVideoStatus(token, ids) {
+  const result = await metaGraph(token, '', { params: { ids: ids.join(','), fields: 'status,picture,length,thumbnails{uri,is_preferred}' } });
+  return ids.map(id => ({ ...metaVideoRow({ id, ...result[id] }), thumbnails: result[id]?.thumbnails?.data || [] }));
+}
+// Videos must be processed before an ad can use them; each video's preferred Meta thumbnail is used unless one image was chosen for all.
+async function metaVideoThumbnails(token, spec) {
+  const videos = await metaVideoStatus(token, spec.videos);
+  const waiting = videos.filter(video => !video.ready);
+  if (waiting.length) throw metaError(`${waiting.length} video${waiting.length === 1 ? ' is' : 's are'} still processing on Meta. Try again when ${waiting.length === 1 ? 'it is' : 'they are'} ready.`, 409);
+  for (const creative of spec.creatives) {
+    const data = creative.object_story_spec.video_data;
+    if (data.image_hash) continue;
+    const video = videos.find(item => item.id === data.video_id);
+    const uri = (video.thumbnails.find(item => item.is_preferred) || video.thumbnails[0])?.uri || video.thumb;
+    if (!uri) throw metaError(`Video ${data.video_id} has no thumbnail yet. Choose a thumbnail image.`, 409);
+    data.image_url = uri;
+  }
+}
+
 async function metaEdge(token, path, fields, after = '') {
   const params = { fields, limit: 100 };
   if (after) params.after = after;
@@ -278,15 +301,16 @@ function metaCampaignSpec(form) {
     if (form.media === 'video') {
       const videos = metaList(form.videoIds).map(metaId);
       const imageHash = String(form.thumbnailHash || '');
-      if (!videos.length || videos.length > 20 || videos.some(video => !video) || !/^[a-f0-9]{16,64}$/i.test(imageHash)) throw metaError('Select one or more videos and a valid thumbnail image.');
-      creatives = videos.map((video, index) => ({ name: `${adName} | Creative ${index + 1}`, object_story_spec: { ...story, video_data: { video_id: video, image_hash: imageHash, message, title: headline, link_description: description, call_to_action: callToAction } } }));
+      if (!videos.length || videos.length > 20 || videos.some(video => !video)) throw metaError('Select between 1 and 20 videos.');
+      if (imageHash && !/^[a-f0-9]{16,64}$/i.test(imageHash)) throw metaError('Choose a valid thumbnail image.');
+      creatives = videos.map((video, index) => ({ name: `${adName} | Creative ${index + 1}`, object_story_spec: { ...story, video_data: { video_id: video, ...(imageHash && { image_hash: imageHash }), message, title: headline, link_description: description, call_to_action: callToAction } } }));
     } else if (form.media === 'image') {
       const hashes = metaList(form.imageHashes).filter(hash => /^[a-f0-9]{16,64}$/i.test(hash));
       if (!hashes.length || hashes.length > 20) throw metaError('Select between 1 and 20 image assets.');
       creatives = hashes.map((hash, index) => ({ name: `${adName} | Creative ${index + 1}`, object_story_spec: { ...story, link_data: { image_hash: hash, link: store.toString(), message, name: headline, description, call_to_action: callToAction } } }));
     } else throw metaError('Select a creative format.');
   }
-  return { campaign, adset, adName, creatives, creativeId: form.media === 'existing' ? creativeId : '' };
+  return { campaign, adset, adName, creatives, creativeId: form.media === 'existing' ? creativeId : '', videos: form.media === 'video' ? metaList(form.videoIds).map(metaId) : [] };
 }
 
 const metaWrites = new Map();
@@ -308,6 +332,7 @@ async function metaCreate(session, account, input) {
   try {
     if (spec.creatives.length) {
       await metaGraph(token, spec.creatives[0].object_story_spec.page_id, { params: { fields: 'id' } });
+      if (spec.videos.length) await metaVideoThumbnails(token, spec);
     } else {
       const existing = await metaGraph(token, spec.creativeId, { params: { fields: 'id,account_id' } });
       if ('act_' + existing.account_id !== account) throw metaError('Creative belongs to another ad account.', 403);
@@ -517,10 +542,18 @@ async function metaRoute(request, env, user) {
       }
       if (path === 'assets') {
         const assetType = url.searchParams.get('type');
-        const assets = { image: ['adimages', 'hash,name'], video: ['advideos', 'id,title'], existing: ['adcreatives', 'id,name'] };
+        const assets = { image: ['adimages', 'hash,name,url_128'], video: ['advideos', 'id,title,picture,length,status'], existing: ['adcreatives', 'id,name'] };
         if (!Object.hasOwn(assets, assetType)) throw metaError('Invalid asset type.');
         const [edge, fields] = assets[assetType];
-        return json(await metaEdge(token, account + '/' + edge, fields, after));
+        const page = await metaEdge(token, account + '/' + edge, fields, after);
+        if (assetType === 'image') page.rows = page.rows.map(image => ({ hash: image.hash, name: image.name || image.hash, thumb: image.url_128 || '' }));
+        if (assetType === 'video') page.rows = page.rows.map(metaVideoRow);
+        return json(page);
+      }
+      if (path === 'video-status') {
+        const ids = [...new Set(String(url.searchParams.get('ids') || '').split(','))].map(metaId).filter(Boolean);
+        if (!ids.length || ids.length > 50) throw metaError('Choose between 1 and 50 videos.');
+        return json({ rows: (await metaVideoStatus(token, ids)).map(({ thumbnails, ...video }) => video) });
       }
       if (path === 'children') {
         const type = url.searchParams.get('type');

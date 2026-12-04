@@ -21,6 +21,31 @@
   .meta-token-guide code{font-size:.94em}
   .meta-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;min-width:0}
   .meta-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .meta-media{display:grid;gap:10px;padding:14px;border:1px solid #e3e9f2;border-radius:14px;background:#fafbfe;min-width:0}
+  .meta-media-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+  .meta-media-head b{font-size:15px}
+  .meta-media-count{margin-right:auto;color:#6a7a90;font-size:12px;font-weight:600}
+  .meta-grid .meta-media-head input{width:200px;min-height:36px;padding:6px 10px}
+  .meta-card .meta-media-head .btn{min-height:36px;padding:5px 11px;font-size:12px}
+  .meta-grid .meta-drop{display:flex;align-items:center;justify-content:center;min-height:68px;padding:12px;border:1.5px dashed #b9c5ff;border-radius:12px;background:#f5f7ff;color:#4e63d8;font-size:13px;font-weight:600;text-align:center;cursor:pointer}
+  .meta-grid .meta-drop.dragging{background:#e6ebff;border-color:#5d75ef}
+  .meta-upload-queue{display:grid;gap:6px}.meta-upload-queue:empty{display:none}
+  .meta-upload-row{display:grid;grid-template-columns:minmax(0,1fr) 160px minmax(90px,auto);gap:10px;align-items:center;font-size:12px}
+  .meta-upload-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .meta-upload-row progress{width:100%;height:8px}
+  .meta-upload-row small{color:#6a7a90}.meta-upload-row small[data-error="true"]{color:#b42318}
+  .meta-media-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:10px;max-height:440px;overflow:auto;padding:3px}
+  .meta-media-item{position:relative;display:grid;gap:6px;min-width:0;padding:6px;border:1.5px solid #e1e7f0;border-radius:12px;background:#fff;text-align:left;cursor:pointer;font:600 11px 'DM Sans';color:#33445c}
+  .meta-media-item:hover{border-color:#b9c5ff}
+  .meta-media-item[aria-pressed="true"]{border-color:#5d75ef;box-shadow:0 0 0 3px #5d75ef22}
+  .meta-media-item::after{content:'';position:absolute;top:11px;left:11px;width:20px;height:20px;border-radius:6px;border:1.5px solid #fff;background:#0006;display:grid;place-items:center;color:#fff;font-size:12px}
+  .meta-media-item[aria-pressed="true"]::after{content:'✓';background:#5d75ef}
+  .meta-media-thumb{position:relative;display:grid;place-items:center;aspect-ratio:1;border-radius:8px;background:#eef1f7;overflow:hidden;color:#94a1b4;font-size:22px}
+  .meta-media-thumb img{width:100%;height:100%;object-fit:cover}
+  .meta-media-badge{position:absolute;right:6px;bottom:6px;padding:2px 6px;border-radius:6px;background:#000a;color:#fff;font-size:10px;font-weight:700}
+  .meta-media-badge[data-state="processing"]{background:#d98a1c}.meta-media-badge[data-state="error"]{background:#b42318}
+  .meta-media-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .meta-media-empty{grid-column:1/-1;padding:18px;color:#8592a5;text-align:center;font-size:12px}
   .meta-feedback{margin:0 0 12px}.meta-feedback:empty{display:none}
   .meta-team{display:inline-flex;align-items:center;gap:7px;padding:8px 12px;border-radius:20px;background:#eaf8f3;border:1px solid #d5f0e7;color:#168866;font-size:11px;font-weight:700;white-space:nowrap}
   .meta-team::before{content:'';width:7px;height:7px;border-radius:50%;background:#18a77f;box-shadow:0 0 0 3px #18a77f1c}
@@ -233,9 +258,19 @@
             <label>Creative format<select name="media"><option value="image">Images</option><option value="video">Videos</option><option value="existing">Reuse a Meta creative</option></select></label>
             <label id="meta-page-field">Facebook Page<select name="pageId"></select></label>
             <label id="meta-ig-field">Instagram user ID (optional)<input name="instagramId" inputmode="numeric"></label>
-            <label id="meta-image-field">Images (select multiple)<select name="imageHash" multiple size="5"></select><input id="meta-image-upload" type="file" accept="image/*" multiple aria-label="Upload multiple image files"><span id="meta-image-upload-list" class="meta-upload-list" aria-live="polite"></span></label>
-            <label id="meta-video-field" hidden>Videos (select multiple)<select name="videoId" multiple size="5"></select><input id="meta-video-upload" type="file" accept="video/*" multiple aria-label="Upload multiple video files"><span id="meta-video-upload-list" class="meta-upload-list" aria-live="polite"></span></label>
-            <label id="meta-thumbnail-field" hidden>Video thumbnail image<select name="thumbnailHash"></select><input id="meta-thumbnail-upload" type="file" accept="image/*" aria-label="Upload a video thumbnail image"><span id="meta-thumbnail-upload-list" class="meta-upload-list" aria-live="polite"></span></label>
+            <div id="meta-media-field" class="meta-media meta-span">
+              <div class="meta-media-head">
+                <b id="meta-media-title">Images</b><span class="meta-media-count" id="meta-media-count" aria-live="polite">0 selected</span>
+                <input type="search" id="meta-media-search" placeholder="Search by name" aria-label="Search media">
+                <button type="button" class="btn" id="meta-media-all">Select shown</button><button type="button" class="btn" id="meta-media-none">Clear</button>
+              </div>
+              <label class="meta-drop" id="meta-drop"><input type="file" id="meta-media-upload" multiple hidden><span id="meta-drop-text">Drop images here or click to upload</span></label>
+              <div class="meta-upload-queue" id="meta-upload-queue" aria-live="polite"></div>
+              <div class="meta-media-grid" id="meta-media-grid" role="group" aria-label="Media library"></div>
+              <select name="imageHash" multiple hidden aria-hidden="true" tabindex="-1"></select>
+              <select name="videoId" multiple hidden aria-hidden="true" tabindex="-1"></select>
+            </div>
+            <label id="meta-thumbnail-field" hidden>Same thumbnail for every video (optional)<select name="thumbnailHash"></select><input id="meta-thumbnail-upload" type="file" accept="image/*" aria-label="Upload a video thumbnail image"><span id="meta-thumbnail-upload-list" class="meta-upload-list" aria-live="polite"></span></label>
             <label id="meta-existing-field" hidden>Existing creative<select name="creativeId"></select></label>
             <label id="meta-headline-field">Headline<input name="headline" maxlength="250"></label>
             <label id="meta-description-field">Description<input name="description" maxlength="250"></label>

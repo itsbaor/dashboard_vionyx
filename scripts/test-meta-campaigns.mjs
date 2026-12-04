@@ -51,6 +51,14 @@ globalThis.fetch = async (resource, options = {}) => {
     Object.assign(item, body, body.status && { effective_status: body.status });
     return success({ success: true });
   }
+  if (path === '') {
+    assert.match(url.searchParams.get('fields'), /thumbnails/);
+    const videos = {
+      400001: { id: '400001', status: { video_status: 'ready' }, picture: 'https://scontent.fbcdn.net/p.jpg', length: 15.2, thumbnails: { data: [{ uri: 'https://scontent.fbcdn.net/a.jpg', is_preferred: false }, { uri: 'https://scontent.fbcdn.net/t.jpg', is_preferred: true }] } },
+      400002: { id: '400002', status: { video_status: 'processing' }, picture: '', thumbnails: { data: [] } }
+    };
+    return success(Object.fromEntries(url.searchParams.get('ids').split(',').map(id => [id, videos[id]])));
+  }
   if (path === 'me') return identityFailure?.() || success({ id: '200001', name: 'Fixture UA' });
   if (path === 'me/permissions') return success({ data: [{ permission: 'ads_management', status: 'granted' }] });
   if (path === 'me/adaccounts') return success({ data: [{ id: account, name: 'Fixture account', currency: 'VND', account_status: 1 }] });
@@ -219,6 +227,22 @@ assert.equal(teamCreated.status, 201);
 assert.equal(events.length, beforeTeamCreate + 4);
 assert.equal(events[beforeTeamCreate].body.status, 'PAUSED');
 assert.ok(bearers.length && bearers.every(item => item === teamToken));
+
+const videoInput = { ...input, media: 'video', imageHashes: [], videoIds: ['400001'], requestId: crypto.randomUUID() };
+const beforeVideo = events.length;
+assert.equal((await call('/api/meta/create', { cookies, data: { ...videoInput, videoIds: ['400001', '400002'], requestId: crypto.randomUUID() } })).status, 409);
+assert.equal(events.length, beforeVideo);
+const videoCreated = await call('/api/meta/create', { cookies, data: videoInput });
+assert.equal(videoCreated.status, 201);
+const videoCreative = events.slice(beforeVideo).find(event => event.path.endsWith('/adcreatives'));
+const videoData = JSON.parse(videoCreative.body.object_story_spec).video_data;
+assert.equal(videoData.video_id, '400001');
+assert.equal(videoData.image_url, 'https://scontent.fbcdn.net/t.jpg');
+assert.equal(videoData.image_hash, undefined);
+const statusResponse = await call('/api/meta/video-status?account=' + account + '&ids=400001,400002', { cookies });
+assert.equal(statusResponse.status, 200);
+assert.deepEqual((await statusResponse.json()).rows.map(row => [row.id, row.ready, row.state, row.thumbnails]), [['400001', true, 'ready', undefined], ['400002', false, 'processing', undefined]]);
+assert.equal((await call('/api/meta/video-status?account=' + account + '&ids=', { cookies })).status, 400);
 
 teamExpired = true;
 const expired = await call('/api/meta/accounts', { cookies: dashboardCookie, environment: teamEnv });
