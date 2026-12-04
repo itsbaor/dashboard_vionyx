@@ -87,7 +87,7 @@ const input = {
   requestId: crypto.randomUUID(), account, name: 'V056 installs fixture', goal: 'APP_INSTALLS', appId: '300002',
   storeUrl: 'https://play.google.com/store/apps/details?id=com.example.install', countries: ['VN'],
   ageMin: 18, ageMax: 65, budgetLevel: 'adset', budgetType: 'daily_budget', budget: '100000',
-  bidStrategy: 'LOWEST_COST_WITHOUT_CAP', media: 'image', pageId: '300001', imageHash: '1234567890abcdef',
+  bidStrategy: 'LOWEST_COST_WITHOUT_CAP', media: 'image', pageId: '300001', imageHashes: ['1234567890abcdef'],
   headline: 'Install the app', message: 'Fixture body'
 };
 assert.equal((await call('/api/meta/create', { cookies, source: 'https://other.example.test', data: input })).status, 403);
@@ -139,14 +139,14 @@ assert.equal((await update({ type: 'adset', id: '100003', action: 'edit', ageMin
 rejectCreative = true;
 const partial = await call('/api/meta/create', { cookies, data: { ...input, requestId: crypto.randomUUID() } });
 assert.equal(partial.status, 400);
-assert.deepEqual((await partial.json()).created, { campaign: '100002', adset: '100003' });
+assert.deepEqual((await partial.json()).created, { campaign: '100002', adset: '100003', creatives: [], ads: [] });
 const html = await (await call('/')).text();
 assert.match(html, /data-view="meta-campaigns"/);
 assert.match(html, /Create paused campaign/);
 assert.match(html, /id="meta-editor-dialog"/);
 assert.equal([...html.matchAll(/<fieldset data-stage="/g)].length, 5);
 assert.match(html, /role="tab" aria-selected="false" aria-controls="meta-guide-panel"[^>]*>Hướng dẫn lấy token/);
-assert.match(html, /id="meta-campaigns"[\s\S]*?<\/section>\s*<p class="foot">[^<]*<\/p><\/div>\s*<\/main>/);
+assert.match(html, /id="meta-campaigns"[\s\S]*?<\/section>\s*<p class="foot">[\s\S]*?<\/p><\/div>\s*<\/main>/);
 assert.match(html, /\$\('\.content'\)\.dataset\.currentView=view/);
 new vm.Script(html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1]);
 console.log('Meta campaign requests, session isolation, paused creation, editing, delivery toggles and partial failure passed.');
