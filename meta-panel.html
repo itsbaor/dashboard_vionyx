@@ -45,6 +45,11 @@
   .meta-media-badge{position:absolute;right:6px;bottom:6px;padding:2px 6px;border-radius:6px;background:#000a;color:#fff;font-size:10px;font-weight:700}
   .meta-media-badge[data-state="processing"]{background:#d98a1c}.meta-media-badge[data-state="error"]{background:#b42318}
   .meta-media-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .meta-media-detail{color:#8592a5;font-size:10px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .meta-media-remove{position:absolute;top:10px;right:10px;width:22px;height:22px;border-radius:6px;background:#000a;color:#fff;display:none;place-items:center;font-size:15px;line-height:1}
+  .meta-media-item:hover .meta-media-remove,.meta-media-item:focus-visible .meta-media-remove{display:grid}
+  .meta-media-remove:hover{background:#b42318}
+  .meta-media-head .view-switch{height:36px}
   .meta-media-empty{grid-column:1/-1;padding:18px;color:#8592a5;text-align:center;font-size:12px}
   .meta-feedback{margin:0 0 12px}.meta-feedback:empty{display:none}
   .meta-team{display:inline-flex;align-items:center;gap:7px;padding:8px 12px;border-radius:20px;background:#eaf8f3;border:1px solid #d5f0e7;color:#168866;font-size:11px;font-weight:700;white-space:nowrap}
@@ -260,7 +265,9 @@
             <label id="meta-ig-field">Instagram user ID (optional)<input name="instagramId" inputmode="numeric"></label>
             <div id="meta-media-field" class="meta-media meta-span">
               <div class="meta-media-head">
-                <b id="meta-media-title">Images</b><span class="meta-media-count" id="meta-media-count" aria-live="polite">0 selected</span>
+                <b id="meta-media-title">Images</b>
+                <div class="view-switch" id="meta-media-source" role="group" aria-label="Media source"><button type="button" data-source="library" aria-pressed="true">Team library</button><button type="button" data-source="account" aria-pressed="false">This ad account</button></div>
+                <span class="meta-media-count" id="meta-media-count" aria-live="polite">0 selected</span>
                 <input type="search" id="meta-media-search" placeholder="Search by name" aria-label="Search media">
                 <button type="button" class="btn" id="meta-media-all">Select shown</button><button type="button" class="btn" id="meta-media-none">Clear</button>
               </div>

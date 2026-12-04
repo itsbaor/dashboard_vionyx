@@ -13,7 +13,10 @@ const metaPanel = (() => {
   let loadedAccount = '';
   let apps = [];
   const mediaInfo = new Map();
-  let uploading = 0, pollTimer = 0;
+  let uploading = 0, pushing = 0, pollTimer = 0;
+  const libPicked = new Set(), libState = new Map();
+  let library = { video: [], image: [] }, libraryError = '';
+  let mediaSource = localStorage.getItem('vionyx_media_source') === 'account' ? 'account' : 'library';
   const MEDIA_LIMIT = 20;
   const current = () => accounts.find(row => row.id === get('account').value);
   const rootScope = () => trail.at(-1);
@@ -157,6 +160,9 @@ const metaPanel = (() => {
       get('rows').replaceChildren();
       for (const key of ['pageId', 'imageHash', 'thumbnailHash', 'videoId', 'creativeId']) field(key).replaceChildren();
       mediaInfo.clear();
+      libPicked.clear();
+      libState.clear();
+      library = { video: [], image: [] };
       apps = [];
       get('app-pick').replaceChildren(new Option('Select an ad account first', ''));
       closeEditor();
@@ -232,6 +238,9 @@ const metaPanel = (() => {
     if (changed) {
       for (const key of ['pageId', 'imageHash', 'thumbnailHash', 'videoId', 'creativeId']) field(key).replaceChildren();
       mediaInfo.clear();
+      libPicked.clear();
+      libState.clear();
+      library = { video: [], image: [] };
       get('upload-queue').replaceChildren();
       loadedAccount = account?.id || '';
     }
@@ -290,6 +299,7 @@ const metaPanel = (() => {
     });
     renderMedia();
     pollVideos(true);
+    loadLibrary();
     const failure = results.find(item => item.status === 'rejected');
     if (failure) message('Could not load all Meta assets. ' + failure.reason.message, true, 'create-result');
   }
@@ -566,6 +576,7 @@ const metaPanel = (() => {
       if (index === 3 && field('media').value !== 'existing') {
         const chosen = mediaChosen();
         if (uploading) throw new Error('Wait for the uploads to finish.');
+        if (pushing) throw new Error('Wait until the selected files finish copying to this ad account.');
         if (!chosen.length) throw new Error(mediaKind() === 'video' ? 'Select at least one video.' : 'Select at least one image.');
         if (chosen.length > MEDIA_LIMIT) throw new Error(`Select up to ${MEDIA_LIMIT} per campaign.`);
         const waiting = mediaKind() === 'video' ? chosen.filter(option => !mediaInfo.get('video:' + option.value)?.ready).length : 0;
@@ -642,122 +653,328 @@ const metaPanel = (() => {
   const mediaSelect = () => field(mediaKind() === 'video' ? 'videoId' : 'imageHash');
   const mediaChosen = () => [...mediaSelect().selectedOptions].filter(option => option.value);
   const clock = seconds => seconds ? Math.floor(seconds / 60) + ':' + String(Math.round(seconds % 60)).padStart(2, '0') : '';
+  const megabytes = bytes => bytes >= 1073741824 ? (bytes / 1073741824).toFixed(2) + ' GB' : Math.max(0.1, bytes / 1048576).toFixed(1) + ' MB';
+  const libRows = () => library[mediaKind()] || [];
+  const libKey = id => mediaKind() + ':' + id;
+  // Library items picked but not yet copied into this ad account still count toward the ad total.
+  const pendingPicks = () => libRows().filter(row => libPicked.has(libKey(row.id)) && !row.meta_id).length;
+  const chosenTotal = () => mediaChosen().length + pendingPicks();
   function mediaCount() {
-    const kind = mediaKind(), chosen = mediaChosen();
+    const kind = mediaKind(), chosen = mediaChosen(), total = chosenTotal();
     const waiting = kind === 'video' ? chosen.filter(option => !mediaInfo.get('video:' + option.value)?.ready).length : 0;
-    get('media-count').textContent = `${chosen.length} selected · ${chosen.length} ad${chosen.length === 1 ? '' : 's'}` + (waiting ? ` · ${waiting} processing` : '') + (chosen.length > MEDIA_LIMIT ? ` · max ${MEDIA_LIMIT}` : '');
-    get('media-count').dataset.error = String(chosen.length > MEDIA_LIMIT);
+    const copying = pendingPicks();
+    get('media-count').textContent = `${total} selected · ${total} ad${total === 1 ? '' : 's'}` + (copying ? ` · ${copying} copying to this account` : '') + (waiting ? ` · ${waiting} processing` : '') + (total > MEDIA_LIMIT ? ` · max ${MEDIA_LIMIT}` : '');
+    get('media-count').dataset.error = String(total > MEDIA_LIMIT);
   }
-  function mediaTile(option, kind) {
-    const info = mediaInfo.get(kind + ':' + option.value) || {};
+  function tileShell(name, pressed, thumbUrl, kind) {
     const tile = document.createElement('button');
     tile.type = 'button';
     tile.className = 'meta-media-item';
-    tile.title = option.text;
-    tile.setAttribute('aria-pressed', String(option.selected));
+    tile.title = name;
+    tile.setAttribute('aria-pressed', String(pressed));
     const thumb = document.createElement('span');
     thumb.className = 'meta-media-thumb';
-    if (info.thumb) {
+    if (thumbUrl) {
       const image = document.createElement('img');
-      image.loading = 'lazy'; image.alt = ''; image.src = info.thumb;
+      image.loading = 'lazy'; image.alt = ''; image.src = thumbUrl;
       image.onerror = () => { image.remove(); thumb.prepend(kind === 'video' ? '▶' : '▧'); };
       thumb.append(image);
     } else thumb.textContent = kind === 'video' ? '▶' : '▧';
-    if (kind === 'video') {
-      const badge = document.createElement('span');
-      badge.className = 'meta-media-badge';
-      badge.dataset.state = info.ready ? 'ready' : info.state === 'error' ? 'error' : 'processing';
-      badge.textContent = info.ready ? (clock(info.length) || 'Ready') : info.state === 'error' ? 'Error' : 'Processing…';
-      thumb.append(badge);
-    }
-    const name = document.createElement('span');
-    name.className = 'meta-media-name';
-    name.textContent = option.text;
-    tile.append(thumb, name);
+    const label = document.createElement('span');
+    label.className = 'meta-media-name';
+    label.textContent = name;
+    tile.append(thumb, label);
+    return { tile, thumb, label };
+  }
+  function badge(thumb, state, text) {
+    const item = document.createElement('span');
+    item.className = 'meta-media-badge';
+    item.dataset.state = state;
+    item.textContent = text;
+    thumb.append(item);
+  }
+  function videoBadge(thumb, info, fallback) {
+    if (info) badge(thumb, info.ready ? 'ready' : info.state === 'error' ? 'error' : 'processing', info.ready ? (clock(info.length) || 'Ready') : info.state === 'error' ? 'Error' : 'Processing…');
+    else badge(thumb, 'ready', fallback);
+  }
+  function accountTile(option, kind) {
+    const info = mediaInfo.get(kind + ':' + option.value) || {};
+    const { tile, thumb } = tileShell(option.text, option.selected, info.thumb, kind);
+    if (kind === 'video') videoBadge(thumb, info, 'Ready');
     tile.onclick = () => {
+      if (!option.selected && chosenTotal() >= MEDIA_LIMIT) return message(`Select up to ${MEDIA_LIMIT} per campaign.`, true, 'create-result');
       option.selected = !option.selected;
       tile.setAttribute('aria-pressed', String(option.selected));
       mediaCount();
     };
     return tile;
   }
+  function libraryTile(row, kind) {
+    const key = libKey(row.id), state = libState.get(row.id) || {};
+    const { tile, thumb, label } = tileShell(row.name, libPicked.has(key), row.thumb, kind);
+    if (state.error) badge(thumb, 'error', 'Copy failed');
+    else if (state.pushing) badge(thumb, 'processing', 'Copying ' + Math.round((state.progress || 0) * 100) + '%');
+    else if (kind === 'video' && row.meta_id) videoBadge(thumb, mediaInfo.get('video:' + row.meta_id), clock(row.duration) || 'Ready');
+    else if (kind === 'video') badge(thumb, 'ready', clock(row.duration) || 'Video');
+    const detail = document.createElement('small');
+    detail.className = 'meta-media-detail';
+    detail.textContent = megabytes(row.size) + (row.meta_id ? ' · on this account' : '');
+    label.after(detail);
+    const remove = document.createElement('span');
+    remove.className = 'meta-media-remove';
+    remove.setAttribute('role', 'button');
+    remove.setAttribute('aria-label', 'Delete ' + row.name + ' from the library');
+    remove.title = 'Delete from the team library';
+    remove.textContent = '×';
+    remove.onclick = event => { event.stopPropagation(); deleteLibrary(row); };
+    tile.append(remove);
+    tile.onclick = () => toggleLibrary(row);
+    return tile;
+  }
   function renderMedia() {
     const kind = mediaKind(), query = get('media-search').value.trim().toLowerCase();
-    const options = [...mediaSelect().options].filter(option => option.value);
-    const shown = options.filter(option => !query || option.text.toLowerCase().includes(query) || option.value.includes(query));
+    const fromLibrary = mediaSource === 'library';
+    for (const button of get('media-source').querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.source === mediaSource));
     get('media-title').textContent = kind === 'video' ? 'Videos' : 'Images';
     get('media-upload').accept = kind === 'video' ? 'video/mp4,video/quicktime' : 'image/jpeg,image/png';
     get('drop-text').textContent = kind === 'video'
-      ? 'Drop videos here or click to upload · MP4 or MOV up to 50 MB · each video becomes one ad'
-      : 'Drop images here or click to upload · JPG or PNG up to 50 MB · each image becomes one ad';
+      ? 'Drop videos here or click to upload to the team library · MP4 or MOV up to 4 GB · stays in the library even if an ad account is banned'
+      : 'Drop images here or click to upload to the team library · JPG or PNG up to 30 MB · stays in the library even if an ad account is banned';
+    const matches = (text, id) => !query || text.toLowerCase().includes(query) || String(id).includes(query);
     const grid = get('media-grid');
-    grid.replaceChildren(...shown.slice(0, 400).map(option => mediaTile(option, kind)));
+    let total, shown;
+    if (fromLibrary) {
+      total = libRows().length;
+      shown = libRows().filter(row => matches(row.name, row.id)).slice(0, 400).map(row => libraryTile(row, kind));
+    } else {
+      const options = [...mediaSelect().options].filter(option => option.value);
+      total = options.length;
+      shown = options.filter(option => matches(option.text, option.value)).slice(0, 400).map(option => accountTile(option, kind));
+    }
+    grid.replaceChildren(...shown);
     if (!shown.length) {
       const empty = document.createElement('div');
       empty.className = 'meta-media-empty';
-      empty.textContent = !current() ? 'Select an ad account first.' : options.length ? 'Nothing matches this search.' : `No ${kind === 'video' ? 'videos' : 'images'} in this ad account yet. Upload some above.`;
+      empty.textContent = !current() ? 'Select an ad account first.'
+        : libraryError && fromLibrary ? libraryError
+        : total ? 'Nothing matches this search.'
+        : fromLibrary ? `The team library has no ${kind === 'video' ? 'videos' : 'images'} yet. Upload some above.`
+        : `No ${kind === 'video' ? 'videos' : 'images'} in this ad account yet.`;
       grid.append(empty);
     }
     mediaCount();
   }
-  function uploadFile(file, account, row) {
+  async function loadLibrary() {
+    const account = current()?.id;
+    if (!account) return;
+    libraryError = '';
+    try {
+      const [videos, images] = await Promise.all(['video', 'image'].map(kind => fetch('/api/media/list?kind=' + kind + '&account=' + encodeURIComponent(account), { cache: 'no-store' })
+        .then(async response => { const data = await response.json().catch(() => ({})); if (!response.ok) throw new Error(data.error || 'Could not load the team library.'); return data.rows; })));
+      if (current()?.id !== account) return;
+      const keep = rows => rows.map(row => ({ ...row, meta_id: row.meta_id || [...library.video, ...library.image].find(item => item.id === row.id)?.meta_id || '' }));
+      library = { video: keep(videos), image: keep(images) };
+    } catch (error) {
+      libraryError = error.message;
+    }
+    renderMedia();
+  }
+  function selectMeta(kind, metaId, name) {
+    const select = field(kind === 'video' ? 'videoId' : 'imageHash');
+    let option = [...select.options].find(item => item.value === metaId);
+    if (!option) { option = new Option(name, metaId); select.add(option, 1); }
+    option.selected = true;
+    if (kind === 'video' && !mediaInfo.get('video:' + metaId)?.ready) mediaInfo.set('video:' + metaId, { ...mediaInfo.get('video:' + metaId), state: 'processing', ready: false });
+  }
+  function toggleLibrary(row) {
+    const kind = mediaKind(), key = libKey(row.id);
+    if (libPicked.has(key)) {
+      libPicked.delete(key);
+      const option = row.meta_id && [...mediaSelect().options].find(item => item.value === row.meta_id);
+      if (option) option.selected = false;
+    } else {
+      if (chosenTotal() >= MEDIA_LIMIT) return message(`Select up to ${MEDIA_LIMIT} per campaign.`, true, 'create-result');
+      libPicked.add(key);
+      libState.delete(row.id);
+      if (row.meta_id) { selectMeta(kind, row.meta_id, row.name); if (kind === 'video') pollVideos(); }
+      else queuePush(row, kind);
+    }
+    renderMedia();
+  }
+  // Copies picked library files into the selected ad account, two at a time.
+  const pushQueue = [];
+  let pushWorkers = 0;
+  function queuePush(row, kind) {
+    if (libState.get(row.id)?.pushing) return;
+    libState.set(row.id, { pushing: true, progress: 0 });
+    pushing++;
+    pushQueue.push({ row, kind, account: current()?.id });
+    while (pushWorkers < 2 && pushQueue.length) runPushes();
+  }
+  async function runPushes() {
+    pushWorkers++;
+    while (pushQueue.length) {
+      const { row, kind, account } = pushQueue.shift();
+      try {
+        let result = await api('push', {}, { account, mediaId: row.id });
+        while (!result.done) {
+          if (current()?.id !== account) throw new Error('Ad account changed.');
+          libState.set(row.id, { pushing: true, progress: result.size ? result.sent / result.size : 0 });
+          if (mediaKind() === kind && mediaSource === 'library') renderMedia();
+          result = await api('push', {}, { account, mediaId: row.id, upload: result.upload });
+        }
+        const metaId = result.id || result.hash;
+        if (current()?.id === account) {
+          row.meta_id = metaId;
+          libState.delete(row.id);
+          if (libPicked.has(kind + ':' + row.id)) selectMeta(kind, metaId, row.name);
+          if (kind === 'video') pollVideos(true);
+        }
+      } catch (error) {
+        if (current()?.id === account) {
+          libState.set(row.id, { error: error.message });
+          libPicked.delete(kind + ':' + row.id);
+          message(`${row.name}: ${error.message}`, true, 'create-result');
+        }
+      } finally {
+        pushing--;
+        if (mediaKind() === kind) renderMedia();
+      }
+    }
+    pushWorkers--;
+  }
+  async function deleteLibrary(row) {
+    if (!confirm(`Delete "${row.name}" from the team library?\n\nAds already created from it keep running; it just can no longer be copied to new ad accounts.`)) return;
+    try {
+      const response = await fetch('/api/media/delete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: row.id }) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Could not delete this file.');
+      for (const kind of ['video', 'image']) library[kind] = library[kind].filter(item => item.id !== row.id);
+      libPicked.delete(libKey(row.id));
+      renderMedia();
+    } catch (error) {
+      message(error.message, true, 'create-result');
+    }
+  }
+  // Reads duration, size and a small JPEG preview in the browser before the upload starts.
+  function probeMedia(file) {
+    return new Promise(resolve => {
+      const url = URL.createObjectURL(file), done = info => { clearTimeout(timer); URL.revokeObjectURL(url); resolve(info); };
+      const timer = setTimeout(() => done({}), 10000);
+      const snapshot = (source, width, height, extra) => {
+        const scale = Math.min(1, 360 / Math.max(width, height, 1));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(width * scale)); canvas.height = Math.max(1, Math.round(height * scale));
+        try {
+          canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+          canvas.toBlob(blob => done({ ...extra, width, height, thumb: blob }), 'image/jpeg', 0.78);
+        } catch { done({ ...extra, width, height }); }
+      };
+      if (file.type.startsWith('image/')) {
+        const image = new Image();
+        image.onload = () => snapshot(image, image.naturalWidth, image.naturalHeight, {});
+        image.onerror = () => done({});
+        image.src = url;
+        return;
+      }
+      const video = document.createElement('video');
+      video.muted = true; video.preload = 'metadata'; video.playsInline = true;
+      video.onloadedmetadata = () => { video.currentTime = Math.min(1, (video.duration || 2) / 2); };
+      video.onseeked = () => snapshot(video, video.videoWidth, video.videoHeight, { duration: video.duration });
+      video.onerror = () => done({});
+      video.src = url;
+    });
+  }
+  function sendPart(id, part, blob, onProgress) {
     return new Promise((resolve, reject) => {
       const request = new XMLHttpRequest();
-      request.open('POST', '/api/meta/upload');
+      request.open('PUT', `/api/media/upload/part?id=${id}&part=${part}`);
       request.responseType = 'json';
-      request.upload.onprogress = event => { if (event.lengthComputable) row.bar.value = Math.round(event.loaded * 90 / event.total); };
-      request.upload.onload = () => { row.bar.value = 90; row.state.textContent = 'Sending to Meta…'; };
-      request.onload = () => request.status >= 200 && request.status < 300 ? resolve(request.response || {}) : reject(new Error(request.response?.error || 'Meta upload failed.'));
+      request.upload.onprogress = event => onProgress(event.loaded);
+      request.onload = () => request.status >= 200 && request.status < 300 ? resolve(request.response) : reject(Object.assign(new Error(request.response?.error || 'Upload failed.'), { status: request.status }));
       request.onerror = () => reject(new Error('Network error while uploading.'));
-      const payload = new FormData();
-      payload.append('account', account);
-      payload.append('file', file, file.name);
-      request.send(payload);
+      request.send(blob);
     });
+  }
+  async function mediaPost(path, body) {
+    const response = await fetch('/api/media/' + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || 'Library request failed.');
+    return data;
   }
   function queueRow(file) {
     const row = document.createElement('div');
     row.className = 'meta-upload-row';
-    const name = document.createElement('span'); name.textContent = file.name;
+    const name = document.createElement('span'); name.textContent = file.name + ' · ' + megabytes(file.size);
     const bar = document.createElement('progress'); bar.max = 100; bar.value = 0;
     const state = document.createElement('small'); state.textContent = 'Waiting…';
     row.append(name, bar, state);
     get('upload-queue').append(row);
     return { row, bar, state };
   }
+  async function uploadLibrary(file, row) {
+    const probe = await probeMedia(file);
+    const started = await mediaPost('upload/start', { name: file.name, type: file.type, size: file.size, duration: probe.duration, width: probe.width, height: probe.height });
+    if (probe.thumb) fetch('/api/media/thumb?id=' + started.id, { method: 'PUT', headers: { 'content-type': 'image/jpeg' }, body: probe.thumb }).catch(() => {});
+    const parts = [];
+    const began = Date.now();
+    try {
+      for (let part = 1; part <= started.parts; part++) {
+        const offset = (part - 1) * started.part_size, blob = file.slice(offset, Math.min(file.size, offset + started.part_size));
+        for (let attempt = 1; ; attempt++) {
+          try {
+            parts.push(await sendPart(started.id, part, blob, loaded => {
+              const sent = offset + loaded, seconds = (Date.now() - began) / 1000;
+              row.bar.value = Math.floor(sent * 100 / file.size);
+              const left = seconds > 2 && sent ? Math.round((file.size - sent) / (sent / seconds)) : 0;
+              row.state.textContent = `${megabytes(sent)} of ${megabytes(file.size)}` + (left ? ` · ${clock(left)} left` : '');
+            }));
+            break;
+          } catch (error) {
+            if (attempt >= 3 || (error.status && error.status < 500)) throw error;
+            row.state.textContent = 'Retrying part ' + part + '…';
+            await new Promise(resolve => setTimeout(resolve, 2000 * attempt));
+          }
+        }
+      }
+      row.state.textContent = 'Finishing…';
+      return { ...(await mediaPost('upload/complete', { id: started.id, parts })).item, thumb: probe.thumb ? '/api/media/thumb/' + started.id : '' };
+    } catch (error) {
+      mediaPost('upload/abort', { id: started.id }).catch(() => {});
+      throw error;
+    }
+  }
   async function uploadMedia(files) {
-    const account = current()?.id;
-    if (!account || !files.length) return;
-    const kind = mediaKind(), select = mediaSelect();
+    if (!current() || !files.length) return;
+    const kind = mediaKind();
     const types = kind === 'video' ? ['video/mp4', 'video/quicktime'] : ['image/jpeg', 'image/png'];
+    const max = kind === 'video' ? 4 * 1073741824 : 30 * 1048576;
+    mediaSource = 'library';
+    localStorage.setItem('vionyx_media_source', mediaSource);
+    renderMedia();
     const jobs = files.map(file => ({ file, row: queueRow(file) }));
     uploading += jobs.length;
     const work = async ({ file, row }) => {
       try {
         if (!types.includes(file.type)) throw new Error(kind === 'video' ? 'Use an MP4 or MOV video.' : 'Use a JPG or PNG image.');
-        if (file.size > 50 * 1024 * 1024) throw new Error('Over the 50 MB limit.');
-        row.state.textContent = 'Uploading…';
-        const result = await uploadFile(file, account, row);
-        if (current()?.id !== account) return;
-        const value = kind === 'video' ? result.id : result.hash;
-        if (!value) throw new Error('Meta did not return the asset.');
-        mediaInfo.set(kind + ':' + value, kind === 'video' ? { state: 'processing', ready: false } : { thumb: URL.createObjectURL(file) });
-        let option = [...select.options].find(item => item.value === value);
-        if (!option) { option = new Option(file.name, value); select.add(option, 1); }
-        option.selected = mediaChosen().length < MEDIA_LIMIT;
+        if (file.size > max) throw new Error(kind === 'video' ? 'Videos can be up to 4 GB.' : 'Images can be up to 30 MB.');
+        row.state.textContent = 'Preparing…';
+        const item = await uploadLibrary(file, row);
         row.bar.value = 100;
-        row.state.textContent = kind === 'video' ? 'Uploaded · processing' : 'Uploaded';
-        renderMedia();
+        row.state.textContent = 'In the team library';
+        library[kind] = [item, ...library[kind].filter(entry => entry.id !== item.id)];
+        if (mediaKind() === kind && chosenTotal() < MEDIA_LIMIT) toggleLibrary(item);
+        else renderMedia();
       } catch (error) {
         row.state.textContent = error.message;
         row.state.dataset.error = 'true';
       } finally {
         uploading--;
+        mediaCount();
       }
     };
     const pending = [...jobs];
-    await Promise.all(Array.from({ length: Math.min(3, pending.length) }, async () => { while (pending.length) await work(pending.shift()); }));
-    if (kind === 'video') pollVideos(true);
+    await Promise.all(Array.from({ length: Math.min(2, pending.length) }, async () => { while (pending.length) await work(pending.shift()); }));
   }
   async function pollVideos(soon = false) {
     clearTimeout(pollTimer);
@@ -778,17 +995,34 @@ const metaPanel = (() => {
     if (waiting().length) pollTimer = setTimeout(() => pollVideos(), 6000);
   }
   get('media-search').oninput = renderMedia;
+  get('media-source').onclick = event => {
+    const source = event.target.closest('button')?.dataset.source;
+    if (!source) return;
+    mediaSource = source;
+    localStorage.setItem('vionyx_media_source', source);
+    renderMedia();
+  };
   get('media-all').onclick = () => {
     const query = get('media-search').value.trim().toLowerCase();
-    let room = MEDIA_LIMIT - mediaChosen().length;
-    for (const option of mediaSelect().options) {
-      if (!option.value || option.selected || room <= 0) continue;
-      if (query && !option.text.toLowerCase().includes(query) && !option.value.includes(query)) continue;
-      option.selected = true; room--;
+    const matches = (text, id) => !query || text.toLowerCase().includes(query) || String(id).includes(query);
+    if (mediaSource === 'library') {
+      for (const row of libRows()) {
+        if (chosenTotal() >= MEDIA_LIMIT) break;
+        if (!libPicked.has(libKey(row.id)) && matches(row.name, row.id)) toggleLibrary(row);
+      }
+    } else {
+      for (const option of mediaSelect().options) {
+        if (chosenTotal() >= MEDIA_LIMIT) break;
+        if (option.value && !option.selected && matches(option.text, option.value)) option.selected = true;
+      }
     }
     renderMedia();
   };
-  get('media-none').onclick = () => { for (const option of mediaSelect().options) option.selected = false; renderMedia(); };
+  get('media-none').onclick = () => {
+    for (const option of mediaSelect().options) option.selected = false;
+    for (const key of [...libPicked]) if (key.startsWith(mediaKind() + ':')) libPicked.delete(key);
+    renderMedia();
+  };
   get('media-upload').onchange = event => { const files = [...event.target.files]; event.target.value = ''; uploadMedia(files); };
   const drop = get('drop');
   drop.ondragover = event => { event.preventDefault(); drop.classList.add('dragging'); };

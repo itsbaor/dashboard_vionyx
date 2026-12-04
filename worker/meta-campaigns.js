@@ -575,6 +575,7 @@ async function metaRoute(request, env, user) {
         return json({ entity, ...await metaEdge(token, entity.id + (child === 'adset' ? '/adsets' : '/ads'), META_FIELDS[child], after) });
       }
     }
+    if (method === 'POST' && path === 'push') return json(await metaPush(env, token, account, input));
     if (method === 'POST' && path === 'create') {
       const result = await metaRunOnce(session, input.requestId, async () => {
         const outcome = await metaCreate(session, account, input);
