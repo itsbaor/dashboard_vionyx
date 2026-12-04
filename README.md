@@ -1,28 +1,21 @@
-# Sites Worker ESM starter
+# dashboard_vionyx
 
-Use this starter for a static microsite, click counter, or simple internal UI whose state is browser-scoped. It has no dependencies and needs no install.
+Vionyx Growth Intelligence dashboard for AdMob monetization, Adjust UA attribution, daily campaign ROAS, and app-level profit/loss.
 
-Edit `worker/index.js`, then publish through the Sites hosting workflow with this starter's build and validation in `commands`.
+## Sources
 
-The build copies only `worker/index.js` and `.openai/hosting.json`. Do not add standalone asset files. Embed any essential raster bytes in `worker/index.js` and serve or reference them as a data URL.
+- Google AdMob Mediation reports for ad revenue and monetization metrics.
+- Adjust Reports Service for installs, campaign performance, and UA spend.
+- Meta Marketing API integration for campaign creation and management.
 
-Pass these argument arrays as `commands`:
+API credentials are supplied through the hosting environment and are not stored in the browser bundle.
 
-```json
-[
-  ["bash", "scripts/build.sh"],
-  ["node", "scripts/validate-artifact.mjs"]
-]
+## Site workflow
+
+The app is a Cloudflare Worker site with a generated dashboard page. Edit `index.html` and `worker/`, then build the deployable artifact with:
+
+```sh
+bash scripts/build.sh
 ```
 
-The deterministic build produces:
-
-```text
-dist/
-├── .openai/
-│   └── hosting.json
-└── server/
-    └── index.js
-```
-
-`dist/server/index.js` is an ES module with a default export containing `fetch(request, env, ctx)`. Edit `worker/index.js`, not the generated file under `dist/`.
+Use the Sites workflow to publish the generated `dist/` artifact. Do not commit secrets or generated credentials.
