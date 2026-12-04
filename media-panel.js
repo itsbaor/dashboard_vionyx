@@ -94,7 +94,7 @@ const VionyxLibrary = (() => {
   // Rate limits, network drops and Meta hiccups are retried from the last confirmed offset, not from zero.
   const sleep = seconds => new Promise(resolve => setTimeout(resolve, seconds * 1000));
   // When Meta rate-limits one ad account, every copy into that account pauses together (instead of each
-  // retrying on its own and keeping the limit on), and at most two copies run into the same account at once.
+  // retrying on its own and keeping the limit on), and at most four copies run into the same account at once.
   const cooldown = new Map(), running = new Map();
   async function countdown(seconds, onWait, reason, throttled) {
     for (let left = Math.ceil(seconds); left > 0; left--) { onWait(left, reason, throttled); await sleep(1); }
@@ -104,7 +104,7 @@ const VionyxLibrary = (() => {
     for (;; waited = true) {
       const hold = cooldown.get(account);
       if (hold && hold.until > Date.now()) await countdown((hold.until - Date.now()) / 1000, onWait, hold.reason, true);
-      else if ((running.get(account) || 0) >= 2) { onWait(0, '', false); await sleep(1); }
+      else if ((running.get(account) || 0) >= 4) { onWait(0, '', false); await sleep(1); }
       else { running.set(account, (running.get(account) || 0) + 1); return waited; }
     }
   }
@@ -554,7 +554,7 @@ const mediaLibrary = (() => {
       }
     };
     const pending = [...jobs];
-    await Promise.all(Array.from({ length: Math.min(4, pending.length) }, async () => { while (pending.length) await work(pending.shift()); }));
+    await Promise.all(Array.from({ length: Math.min(6, pending.length) }, async () => { while (pending.length) await work(pending.shift()); }));
     const status = get('copy-status');
     status.dataset.error = String(Boolean(failed));
     status.replaceChildren(failed ? `${failed} lượt copy lỗi, xem chi tiết ở trên. ` : 'Đã copy xong. Video cần vài phút để Meta xử lý, sau đó vào Ads Manager → Add media → Video là thấy. ');
