@@ -51,13 +51,14 @@ globalThis.fetch = async (resource, options = {}) => {
     Object.assign(item, body, body.status && { effective_status: body.status });
     return success({ success: true });
   }
-  if (path === '') {
+  if (path === '400001' || path === '400002') {
     assert.match(url.searchParams.get('fields'), /thumbnails/);
+    assert.equal(url.searchParams.has('ids'), false);
     const videos = {
       400001: { id: '400001', status: { video_status: 'ready' }, picture: 'https://scontent.fbcdn.net/p.jpg', length: 15.2, thumbnails: { data: [{ uri: 'https://scontent.fbcdn.net/a.jpg', is_preferred: false }, { uri: 'https://scontent.fbcdn.net/t.jpg', is_preferred: true }] } },
       400002: { id: '400002', status: { video_status: 'processing' }, picture: '', thumbnails: { data: [] } }
     };
-    return success(Object.fromEntries(url.searchParams.get('ids').split(',').map(id => [id, videos[id]])));
+    return success(videos[path]);
   }
   if (path === 'me') return identityFailure?.() || success({ id: '200001', name: 'Fixture UA' });
   if (path === 'me/permissions') return success({ data: [{ permission: 'ads_management', status: 'granted' }] });

@@ -109,14 +109,26 @@ const metaVideoRow = video => {
   return { id: String(video?.id || ''), title: video?.title || '', thumb: video?.picture || '', length: Number(video?.length) || 0, state: state || 'unknown', ready: state === 'ready' };
 };
 async function metaVideoStatus(token, ids) {
-  const result = await metaGraph(token, '', { params: { ids: ids.join(','), fields: 'status,picture,length,thumbnails{uri,is_preferred}' } });
-  return ids.map(id => ({ ...metaVideoRow({ id, ...result[id] }), thumbnails: result[id]?.thumbnails?.data || [] }));
+  // Graph v26 dropped the ?ids= batch read, so each video is read on its own, 10 at a time.
+  const rows = [];
+  for (let start = 0; start < ids.length; start += 10) {
+    rows.push(...await Promise.all(ids.slice(start, start + 10).map(async id => {
+      try {
+        const video = await metaGraph(token, id, { params: { fields: 'status,picture,length,thumbnails{uri,is_preferred}' } });
+        return { ...metaVideoRow({ ...video, id }), thumbnails: video?.thumbnails?.data || [] };
+      } catch (error) {
+        if (error.status === 401 || error.status === 503) throw error;
+        return { ...metaVideoRow({ id, status: { video_status: 'error' } }), thumbnails: [] };
+      }
+    })));
+  }
+  return rows;
 }
 // Videos must be processed before an ad can use them; each video's preferred Meta thumbnail is used unless one image was chosen for all.
 async function metaVideoThumbnails(token, spec) {
   const videos = await metaVideoStatus(token, spec.videos);
   const waiting = videos.filter(video => !video.ready);
-  if (waiting.length) throw metaError(`${waiting.length} video${waiting.length === 1 ? ' is' : 's are'} still processing on Meta. Try again when ${waiting.length === 1 ? 'it is' : 'they are'} ready.`, 409);
+  if (waiting.length) throw metaError(`${waiting.length} video${waiting.length === 1 ? ' is' : 's are'} not ready on Meta (still processing or failed). Try again when ${waiting.length === 1 ? 'it is' : 'they are'} ready.`, 409);
   for (const creative of spec.creatives) {
     const data = creative.object_story_spec.video_data;
     if (data.image_hash) continue;
