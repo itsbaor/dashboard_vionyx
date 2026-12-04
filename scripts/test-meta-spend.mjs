@@ -1,0 +1,233 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+
+const source = await readFile(new URL('../dist/server/index.js', import.meta.url), 'utf8');
+let instance = 0;
+const loadWorker = async () => (await import('data:text/javascript;base64,' +
+  Buffer.from(source + `\n// instance ${instance++}`).toString('base64'))).default;
+
+const baseEnv = {
+  AUTH_SESSION_SECRET: 'fixture-with-no-production-credentials',
+  DASHBOARD_ADMIN_EMAIL: 'admin@example.test', DASHBOARD_ADMIN_PASSWORD: 'fixture-admin',
+  DASHBOARD_MEMBER_EMAIL: 'member@example.test', DASHBOARD_MEMBER_PASSWORD: 'fixture-member',
+  ADJUST_API_TOKEN: 'adjust-fixture-token',
+  META_SPEND_TOKEN: 'meta-fixture-token-1234567890',
+  FX_USD_RATES: '{"VND":25000}'
+};
+const origin = 'https://dashboard.example.test';
+
+const ACCOUNTS = [
+  { id: 'act_100001', name: 'US account', timezone_name: 'America/Los_Angeles', currency: 'USD' },
+  { id: 'act_100002', name: 'VN account', timezone_name: 'Asia/Ho_Chi_Minh', currency: 'VND' }
+];
+const INSIGHTS = {
+  act_100001: [
+    { date_start: '2026-11-19', hour: 8, campaign_id: '111111', campaign_name: 'LA camp', spend: '5' },
+    { date_start: '2026-11-19', hour: 9, campaign_id: '111111', campaign_name: 'LA camp', spend: '7' },
+    { date_start: '2026-11-20', hour: 8, campaign_id: '111111', campaign_name: 'LA camp', spend: '3' },
+    { date_start: '2026-11-20', hour: 9, campaign_id: '111111', campaign_name: 'LA camp', spend: '100' },
+    { date_start: '2026-11-19', hour: 12, campaign_id: '333333', campaign_name: 'Meta only camp', spend: '2' },
+    { date_start: '2026-11-19', hour: 10, campaign_id: '444444', campaign_name: 'Unnamed in Adjust', spend: '4' }
+  ],
+  act_100002: [
+    { date_start: '2026-11-20', hour: 0, campaign_id: '222222', campaign_name: 'VN camp', spend: '250000' },
+    { date_start: '2026-11-20', hour: 23, campaign_id: '222222', campaign_name: 'VN camp', spend: '250000' },
+    { date_start: '2026-11-21', hour: 0, campaign_id: '222222', campaign_name: 'VN camp', spend: '999999' }
+  ]
+};
+const ADJUST_ROWS = [
+  { day: '2026-11-20', app: 'V019_drama', network: 'Facebook Installs', campaign: 'LA camp (111111)', installs: '40', network_cost: '40', ad_revenue: '12', clicks: '0', impressions: '0' },
+  { day: '2026-11-20', app: 'V019_drama', network: 'Instagram Installs', campaign: 'LA camp (111111)', installs: '10', network_cost: '10', ad_revenue: '3', clicks: '0', impressions: '0' },
+  { day: '2026-11-20', app: 'V019_drama', network: 'Facebook Installs', campaign: 'VN camp (222222)', installs: '20', network_cost: '18', ad_revenue: '30', clicks: '0', impressions: '0' },
+  { day: '2026-11-20', app: 'V019_drama', network: 'Facebook (Ad Spend)', campaign: '444444', installs: '0', network_cost: '9', ad_revenue: '0', clicks: '0', impressions: '0' },
+  { day: '2026-11-20', app: 'V019_drama', network: 'Google Ads ACI', campaign: 'Google UAC (999999)', installs: '5', network_cost: '5', ad_revenue: '4', clicks: '0', impressions: '0' },
+  { day: '2026-11-20', app: 'V019_drama', network: 'Organic', campaign: 'Organic', installs: '50', network_cost: '0', ad_revenue: '9', clicks: '0', impressions: '0' }
+];
+
+let adjustQueries = [], insightCalls = 0, fxCalls = 0, fxUp = true;
+globalThis.fetch = async resource => {
+  const url = new URL(resource);
+  if (url.pathname.endsWith('/currencies/usd.min.json')) {
+    fxCalls++;
+    return fxUp ? Response.json({ date: '2026-11-20', usd: { vnd: 25000, eur: 0.9 } }) : new Response('down', { status: 503 });
+  }
+  if (url.hostname === 'automate.adjust.com') {
+    adjustQueries.push(Object.fromEntries(url.searchParams));
+    return Response.json({ rows: ADJUST_ROWS.map(row => ({ ...row })) });
+  }
+  assert.equal(url.hostname, 'graph.facebook.com');
+  const path = url.pathname.replace(/^\/v\d+\.\d+\//, '');
+  if (path === 'me/adaccounts') return Response.json({ data: ACCOUNTS });
+  const [account, edge] = path.split('/');
+  if (edge === 'insights') {
+    insightCalls++;
+    assert.equal(url.searchParams.get('breakdowns'), 'hourly_stats_aggregated_by_advertiser_time_zone');
+    const { since, until } = JSON.parse(url.searchParams.get('time_range'));
+    const rows = INSIGHTS[account].filter(r => r.date_start >= since && r.date_start <= until).map(r => ({
+      campaign_id: r.campaign_id, campaign_name: r.campaign_name, spend: r.spend, impressions: '0', clicks: '0',
+      date_start: r.date_start, date_stop: r.date_start,
+      hourly_stats_aggregated_by_advertiser_time_zone: `${String(r.hour).padStart(2, '0')}:00:00 - ${String(r.hour).padStart(2, '0')}:59:59`
+    }));
+    const after = url.searchParams.get('after');
+    const half = Math.ceil(rows.length / 2);
+    if (!after && rows.length > 1) return Response.json({ data: rows.slice(0, half), paging: { cursors: { after: 'page2' }, next: 'https://graph.facebook.com/next' } });
+    return Response.json({ data: after ? rows.slice(half) : rows });
+  }
+  throw new Error('Unexpected fixture path ' + path);
+};
+
+function d1() {
+  const db = new DatabaseSync(':memory:');
+  const statement = (sql, args = []) => ({
+    sql, args,
+    bind: (...values) => statement(sql, values),
+    all: async () => ({ results: db.prepare(sql).all(...args) }),
+    run: async () => { db.prepare(sql).run(...args); return { success: true }; }
+  });
+  return {
+    raw: db,
+    prepare: sql => statement(sql),
+    batch: async statements => {
+      db.exec('BEGIN');
+      try {
+        const out = statements.map(s => { db.prepare(s.sql).run(...s.args); return { success: true }; });
+        db.exec('COMMIT');
+        return out;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    }
+  };
+}
+
+async function session(worker, env) {
+  const response = await worker.fetch(new Request(origin + '/api/auth/login', {
+    method: 'POST', headers: { origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'admin@example.test', password: 'fixture-admin' })
+  }), env);
+  assert.equal(response.status, 200);
+  return response.headers.get('set-cookie').split(';')[0];
+}
+
+async function uaDate(worker, env, cookie, date, offset, ctx) {
+  const response = await worker.fetch(new Request(`${origin}/api/ua-date?date=${date}&utc_offset=${encodeURIComponent(offset)}`, {
+    headers: { cookie }
+  }), env, ctx);
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  return body.adjust;
+}
+
+const byId = (adjust, id) => adjust.campaigns.find(c => c.campaign.includes(`(${id})`));
+const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} != ${expected}`);
+
+{
+  const worker = await loadWorker();
+  const env = { ...baseEnv };
+  const cookie = await session(worker, env);
+  const adjust = await uaDate(worker, env, cookie, '2026-11-20', '+07:00');
+  assert.equal(adjustQueries.at(-1).utc_offset, '+07:00');
+  assert.equal(adjustQueries.at(-1).date_period, '2026-11-20:2026-11-20');
+  assert.equal(adjust.spend_alignment.source, 'live');
+  near(byId(adjust, '111111').spend, 10);
+  near(byId(adjust, '111111').adjust_spend, 50);
+  assert.equal(byId(adjust, '111111').spend_source, 'meta_hourly');
+  near(byId(adjust, '222222').spend, 20);
+  near(byId(adjust, '999999').spend, 5);
+  assert.equal(byId(adjust, '999999').spend_source, 'adjust');
+  near(byId(adjust, '333333').spend, 2);
+  assert.equal(byId(adjust, '333333').app, 'Unmapped Meta campaign');
+  near(adjust.spend, 41);
+  near(adjust.campaigns.find(c => c.campaign === '444444').spend, 4);
+  console.log('live mode, UTC+7: Meta spend re-bucketed by hour');
+
+  const pacific = await uaDate(worker, env, cookie, '2026-11-20', '-08:00');
+  assert.equal(adjustQueries.at(-1).utc_offset, '-08:00');
+  near(byId(pacific, '111111').spend, 103);
+  console.log('live mode, UTC-8: day boundaries follow the selected offset');
+}
+
+{
+  const worker = await loadWorker();
+  const env = { ...baseEnv, FX_USD_RATES: '' };
+  const cookie = await session(worker, env);
+  fxCalls = 0;
+  const adjust = await uaDate(worker, env, cookie, '2026-11-20', '+07:00');
+  near(byId(adjust, '222222').spend, 20);
+  assert.equal(byId(adjust, '222222').spend_source, 'meta_hourly');
+  assert.ok(!adjust.spend_alignment.warnings.some(w => w.includes('VND')));
+  await uaDate(worker, env, cookie, '2026-11-20', '-08:00');
+  assert.equal(fxCalls, 1, 'fetched rates are cached');
+  console.log('no FX_USD_RATES: VND rate fetched automatically and cached');
+}
+
+{
+  const worker = await loadWorker();
+  const env = { ...baseEnv, FX_USD_RATES: '{"vnd":50000}' };
+  const cookie = await session(worker, env);
+  fxCalls = 0;
+  const adjust = await uaDate(worker, env, cookie, '2026-11-20', '+07:00');
+  near(byId(adjust, '222222').spend, 10);
+  assert.equal(fxCalls, 0, 'an override for every currency skips the rate service');
+  console.log('FX_USD_RATES overrides the fetched rate');
+}
+
+{
+  const worker = await loadWorker();
+  const env = { ...baseEnv, FX_USD_RATES: '' };
+  const cookie = await session(worker, env);
+  fxUp = false;
+  const adjust = await uaDate(worker, env, cookie, '2026-11-20', '+07:00');
+  fxUp = true;
+  near(byId(adjust, '222222').spend, 18);
+  assert.equal(byId(adjust, '222222').spend_source, 'adjust');
+  near(byId(adjust, '111111').spend, 10);
+  assert.ok(adjust.spend_alignment.warnings.some(w => w.includes('VND')));
+  console.log('rate service down: that account keeps Adjust spend and warns');
+}
+
+{
+  const worker = await loadWorker();
+  const db = d1();
+  const env = { ...baseEnv, DB: db };
+  const cookie = await session(worker, env);
+  const pending = [];
+  const ctx = { waitUntil: promise => pending.push(promise) };
+  insightCalls = 0;
+  const adjust = await uaDate(worker, env, cookie, '2026-11-20', '+07:00', ctx);
+  assert.equal(adjust.spend_alignment.source, 'stored');
+  near(byId(adjust, '111111').spend, 10);
+  near(byId(adjust, '222222').spend, 20);
+  const stored = db.raw.prepare('SELECT COUNT(*) AS n FROM meta_spend_hourly').get().n;
+  assert.equal(stored, 9);
+  const callsAfterBackfill = insightCalls;
+  const again = await uaDate(worker, env, cookie, '2026-11-20', '+07:00', ctx);
+  await Promise.all(pending);
+  assert.equal(insightCalls, callsAfterBackfill, 'fresh stored data must not call Meta again');
+  near(byId(again, '111111').spend, 10);
+
+  db.raw.prepare("UPDATE meta_spend_hourly SET spend = 999, spend_usd = 999 WHERE campaign_id = '111111'").run();
+  const sync = await worker.fetch(new Request(origin + '/api/meta-spend/sync?days=40', {
+    method: 'POST', headers: { cookie, origin }
+  }), env, ctx);
+  assert.equal(sync.status, 200);
+  const synced = await sync.json();
+  assert.equal(synced.errors.length, 0);
+  const restored = db.raw.prepare("SELECT SUM(spend) AS s FROM meta_spend_hourly WHERE campaign_id = '111111'").get().s;
+  assert.equal(restored, 115);
+  console.log('stored mode: backfill once, serve from D1, manual sync replaces revised hours');
+}
+
+{
+  const worker = await loadWorker();
+  const env = { ...baseEnv, META_SPEND_TOKEN: '' };
+  const cookie = await session(worker, env);
+  const adjust = await uaDate(worker, env, cookie, '2026-11-20', '+07:00');
+  assert.equal(adjust.spend_alignment.source, 'not_configured');
+  near(byId(adjust, '111111').spend, 50);
+  console.log('no Meta token: Adjust spend unchanged');
+}
+
+console.log('Meta spend alignment tests passed');

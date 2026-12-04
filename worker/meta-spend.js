@@ -1,0 +1,484 @@
+const META_SPEND_FIELDS = 'campaign_id,campaign_name,spend,impressions,clicks';
+const META_SPEND_BREAKDOWN = 'hourly_stats_aggregated_by_advertiser_time_zone';
+const META_SPEND_RECENT_DAYS = 3;
+const META_SPEND_MAX_BACKFILL_DAYS = 93;
+const META_SPEND_CHUNK_DAYS = 7;
+const META_SPEND_STALE_MS = 30 * 60 * 1000;
+const META_SPEND_LIVE_TTL_MS = 5 * 60 * 1000;
+const META_SPEND_ACCOUNTS_TTL_MS = 60 * 60 * 1000;
+const META_SPEND_INSERT_CHUNK = 400;
+const META_SPEND_NETWORK_HINTS = ['facebook', 'instagram', 'meta', 'off-facebook', 'audience network', 'messenger'];
+const META_SPEND_FX_SOURCES = [
+  'https://latest.currency-api.pages.dev/v1/currencies/usd.min.json',
+  'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.min.json'
+];
+const META_SPEND_FX_TTL_MS = 6 * 60 * 60 * 1000;
+const META_SPEND_FX_RETRY_MS = 10 * 60 * 1000;
+const metaSpendLiveCache = new Map();
+let metaSpendAccountsCache = null;
+let metaSpendFxCache = null;
+let metaSpendSchemaReady = null;
+
+const META_SPEND_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS meta_spend_hourly (
+    account_id TEXT NOT NULL,
+    campaign_id TEXT NOT NULL,
+    hour_start INTEGER NOT NULL,
+    campaign_name TEXT,
+    account_tz TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    spend REAL NOT NULL,
+    spend_usd REAL,
+    impressions INTEGER NOT NULL DEFAULT 0,
+    clicks INTEGER NOT NULL DEFAULT 0,
+    pulled_at INTEGER NOT NULL,
+    PRIMARY KEY (account_id, campaign_id, hour_start)
+  )`,
+  'CREATE INDEX IF NOT EXISTS meta_spend_hourly_hour ON meta_spend_hourly (hour_start)',
+  `CREATE TABLE IF NOT EXISTS meta_spend_sync (
+    account_id TEXT PRIMARY KEY,
+    account_name TEXT,
+    account_tz TEXT,
+    currency TEXT,
+    covered_from TEXT,
+    covered_to TEXT,
+    last_sync_at INTEGER,
+    last_error TEXT
+  )`
+];
+
+/** Parses a fixed report offset such as "+07:00" into minutes east of UTC. */
+function parseUtcOffset(value, fallback = 420) {
+  const match = /^([+-])(\d{2}):(\d{2})$/.exec(String(value ?? '').trim());
+  if (!match) return fallback;
+  const minutes = Number(match[2]) * 60 + Number(match[3]);
+  if (Number(match[2]) > 14 || ![0, 30, 45].includes(Number(match[3]))) return fallback;
+  return (match[1] === '-' ? -1 : 1) * minutes;
+}
+
+function formatUtcOffset(minutes) {
+  const abs = Math.abs(minutes);
+  return `${minutes < 0 ? '-' : '+'}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
+}
+
+function isoDay(epochMs) {
+  return new Date(epochMs).toISOString().slice(0, 10);
+}
+
+function shiftDay(day, days) {
+  const [y, m, d] = day.split('-').map(Number);
+  return isoDay(Date.UTC(y, m - 1, d + days));
+}
+
+function dayStartUtcMs(day, offsetMinutes) {
+  const [y, m, d] = day.split('-').map(Number);
+  return Date.UTC(y, m - 1, d) - offsetMinutes * 60000;
+}
+
+function zoneOffsetMinutes(timeZone, epochMs) {
+  const label = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longOffset' })
+    .formatToParts(new Date(epochMs)).find(part => part.type === 'timeZoneName')?.value || 'GMT';
+  const match = /GMT([+-])(\d{1,2})(?::?(\d{2}))?/.exec(label);
+  return match ? (match[1] === '-' ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3] || 0)) : 0;
+}
+
+/** Converts a wall-clock hour in an IANA time zone to its UTC instant, DST included. */
+function zonedHourToUtcMs(timeZone, day, hour) {
+  const [y, m, d] = day.split('-').map(Number);
+  const wall = Date.UTC(y, m - 1, d, hour);
+  const first = wall - zoneOffsetMinutes(timeZone, wall) * 60000;
+  return wall - zoneOffsetMinutes(timeZone, first) * 60000;
+}
+
+function zonedDay(timeZone, epochMs) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(new Date(epochMs)).map(part => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+function metaSpendRateOverrides(env) {
+  try {
+    const parsed = JSON.parse(env.FX_USD_RATES || '{}');
+    if (!parsed || typeof parsed !== 'object') return {};
+    return Object.fromEntries(Object.entries(parsed).map(([code, rate]) => [code.toUpperCase(), Number(rate)]).filter(([, rate]) => rate > 0));
+  } catch {
+    return {};
+  }
+}
+
+async function metaSpendFetchFx() {
+  for (const url of META_SPEND_FX_SOURCES) {
+    try {
+      const response = await fetch(url, { headers: { accept: 'application/json' } });
+      if (!response.ok) continue;
+      const usd = (await response.json())?.usd;
+      if (!usd || typeof usd !== 'object') continue;
+      const rates = Object.fromEntries(Object.entries(usd).map(([code, rate]) => [code.toUpperCase(), Number(rate)]).filter(([, rate]) => rate > 0));
+      if (Object.keys(rates).length) return rates;
+    } catch {}
+  }
+  return null;
+}
+
+/**
+ * Units of each currency per USD: daily market rates fetched automatically (cached), with
+ * FX_USD_RATES entries taking precedence. Nothing is fetched when every currency is USD or overridden.
+ */
+async function metaSpendRates(env, currencies = []) {
+  const overrides = metaSpendRateOverrides(env);
+  const needed = [...new Set(currencies.map(code => String(code).toUpperCase()))].filter(code => code !== 'USD' && !overrides[code]);
+  if (!needed.length) return overrides;
+  const now = Date.now();
+  if (!metaSpendFxCache || metaSpendFxCache.expiresAt <= now) {
+    const fetched = await metaSpendFetchFx();
+    if (fetched) metaSpendFxCache = { rates: fetched, expiresAt: now + META_SPEND_FX_TTL_MS };
+    else if (metaSpendFxCache) metaSpendFxCache.expiresAt = now + META_SPEND_FX_RETRY_MS;
+  }
+  return { ...(metaSpendFxCache?.rates || {}), ...overrides };
+}
+
+/** Account currency amount to USD; null when no rate is configured for the currency. */
+function metaSpendToUsd(amount, currency, rates) {
+  if (String(currency).toUpperCase() === 'USD') return amount;
+  const perUsd = Number(rates[String(currency).toUpperCase()]);
+  return perUsd > 0 ? amount / perUsd : null;
+}
+
+/** Campaign id from an Adjust label: "Drama_US (1202...)", or a bare id when Adjust has no name. */
+function campaignIdFromLabel(label) {
+  const text = String(label || '').trim();
+  return /\((\d{6,32})\)$/.exec(text)?.[1] || /^\d{6,32}$/.exec(text)?.[0] || '';
+}
+
+function isMetaNetwork(network) {
+  const low = String(network || '').toLowerCase();
+  return META_SPEND_NETWORK_HINTS.some(hint => low.includes(hint));
+}
+
+function normalizeAccountId(value) {
+  const digits = String(value || '').trim().replace(/^act_/, '');
+  return /^\d{5,32}$/.test(digits) ? 'act_' + digits : '';
+}
+
+async function metaSpendAccounts(env) {
+  if (metaSpendAccountsCache && metaSpendAccountsCache.expiresAt > Date.now()) return metaSpendAccountsCache.accounts;
+  const token = env.META_SPEND_TOKEN;
+  const fields = 'id,name,timezone_name,currency,account_status';
+  const configured = String(env.META_AD_ACCOUNT_IDS || '').split(',').map(normalizeAccountId).filter(Boolean);
+  let accounts = [];
+  if (configured.length) {
+    accounts = await Promise.all([...new Set(configured)].map(id => metaGraph(token, id, { params: { fields } })));
+  } else {
+    let after = '';
+    do {
+      const page = await metaEdge(token, 'me/adaccounts', fields, after);
+      accounts.push(...page.rows);
+      after = page.next;
+    } while (after && accounts.length < 500);
+  }
+  accounts = accounts
+    .filter(account => normalizeAccountId(account.id) && account.timezone_name)
+    .map(account => ({
+      id: normalizeAccountId(account.id),
+      name: String(account.name || account.id),
+      timezone: String(account.timezone_name),
+      currency: String(account.currency || 'USD').toUpperCase()
+    }));
+  metaSpendAccountsCache = { accounts, expiresAt: Date.now() + META_SPEND_ACCOUNTS_TTL_MS };
+  return accounts;
+}
+
+/** Hourly campaign spend for local dates [since, until] of one ad account, keyed to UTC hours. */
+async function metaSpendFetchAccount(env, account, since, until, rates) {
+  const merged = new Map();
+  for (let chunkStart = since; chunkStart <= until; chunkStart = shiftDay(chunkStart, META_SPEND_CHUNK_DAYS)) {
+    const chunkEnd = [shiftDay(chunkStart, META_SPEND_CHUNK_DAYS - 1), until].sort()[0];
+    let after = '';
+    do {
+      const params = {
+        level: 'campaign',
+        fields: META_SPEND_FIELDS,
+        breakdowns: META_SPEND_BREAKDOWN,
+        time_increment: 1,
+        time_range: JSON.stringify({ since: chunkStart, until: chunkEnd }),
+        limit: 500
+      };
+      if (after) params.after = after;
+      const page = await metaGraph(env.META_SPEND_TOKEN, account.id + '/insights', { params });
+      for (const row of page.data || []) {
+        const hour = Number.parseInt(String(row[META_SPEND_BREAKDOWN] || ''), 10);
+        const campaignId = metaId(row.campaign_id);
+        if (!campaignId || !Number.isInteger(hour) || !row.date_start) continue;
+        const hourStart = zonedHourToUtcMs(account.timezone, row.date_start, hour) / 1000;
+        const key = campaignId + '\0' + hourStart;
+        const item = merged.get(key) || {
+          account_id: account.id, campaign_id: campaignId, campaign_name: String(row.campaign_name || ''),
+          hour_start: hourStart, account_tz: account.timezone, currency: account.currency,
+          spend: 0, impressions: 0, clicks: 0
+        };
+        item.spend += Number(row.spend || 0);
+        item.impressions += Number(row.impressions || 0);
+        item.clicks += Number(row.clicks || 0);
+        merged.set(key, item);
+      }
+      after = page.paging?.next ? page.paging.cursors?.after || '' : '';
+    } while (after);
+  }
+  return [...merged.values()].map(row => ({ ...row, spend_usd: metaSpendToUsd(row.spend, row.currency, rates) }));
+}
+
+function accountLocalWindow(account, startMs, endMs, nowMs) {
+  const today = zonedDay(account.timezone, nowMs);
+  const since = zonedDay(account.timezone, startMs);
+  const until = [zonedDay(account.timezone, endMs - 1), today].sort()[0];
+  return { since, until, today };
+}
+
+async function metaSpendSchema(db) {
+  if (!metaSpendSchemaReady) {
+    metaSpendSchemaReady = db.batch(META_SPEND_SCHEMA.map(sql => db.prepare(sql))).catch(error => {
+      metaSpendSchemaReady = null;
+      throw error;
+    });
+  }
+  return metaSpendSchemaReady;
+}
+
+/** Re-pulls local dates [since, until] for one account and replaces the stored hours of that window. */
+async function metaSpendSyncWindow(env, account, since, until, rates, coverage = {}) {
+  const db = env.DB;
+  const now = Date.now();
+  try {
+    const rows = await metaSpendFetchAccount(env, account, since, until, rates);
+    const windowStart = zonedHourToUtcMs(account.timezone, since, 0) / 1000;
+    const windowEnd = zonedHourToUtcMs(account.timezone, shiftDay(until, 1), 0) / 1000;
+    const insert = db.prepare(`INSERT OR REPLACE INTO meta_spend_hourly
+      (account_id, campaign_id, hour_start, campaign_name, account_tz, currency, spend, spend_usd, impressions, clicks, pulled_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    const statements = [
+      db.prepare('DELETE FROM meta_spend_hourly WHERE account_id = ? AND hour_start >= ? AND hour_start < ?')
+        .bind(account.id, windowStart, windowEnd),
+      ...rows.map(row => insert.bind(row.account_id, row.campaign_id, row.hour_start, row.campaign_name, row.account_tz,
+        row.currency, row.spend, row.spend_usd, row.impressions, row.clicks, now))
+    ];
+    for (let i = 0; i < statements.length; i += META_SPEND_INSERT_CHUNK) {
+      await db.batch(statements.slice(i, i + META_SPEND_INSERT_CHUNK));
+    }
+    const coveredFrom = [since, coverage.covered_from || since].sort()[0];
+    const coveredTo = [until, coverage.covered_to || until].sort().at(-1);
+    await db.prepare(`INSERT OR REPLACE INTO meta_spend_sync
+      (account_id, account_name, account_tz, currency, covered_from, covered_to, last_sync_at, last_error)
+      VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`)
+      .bind(account.id, account.name, account.timezone, account.currency, coveredFrom, coveredTo, now).run();
+    return { account: account.id, rows: rows.length };
+  } catch (error) {
+    await db.prepare(`INSERT INTO meta_spend_sync (account_id, account_name, account_tz, currency, last_error)
+      VALUES (?, ?, ?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET last_error = excluded.last_error`)
+      .bind(account.id, account.name, account.timezone, account.currency, String(error.message || error).slice(0, 300)).run()
+      .catch(() => {});
+    throw error;
+  }
+}
+
+async function metaSpendSyncStates(db) {
+  const { results } = await db.prepare('SELECT * FROM meta_spend_sync').all();
+  return new Map((results || []).map(row => [row.account_id, row]));
+}
+
+/** Refreshes the most recent local days of every ad account (cron and manual sync). */
+async function syncMetaSpendRecent(env, days = META_SPEND_RECENT_DAYS) {
+  if (!env.META_SPEND_TOKEN || !env.DB) return { synced: [], errors: [{ error: 'Meta spend sync is not configured' }] };
+  await metaSpendSchema(env.DB);
+  const accounts = await metaSpendAccounts(env);
+  const rates = await metaSpendRates(env, accounts.map(a => a.currency));
+  const states = await metaSpendSyncStates(env.DB);
+  const span = Math.min(Math.max(1, days), META_SPEND_MAX_BACKFILL_DAYS);
+  const results = await Promise.allSettled(accounts.map(account => {
+    const today = zonedDay(account.timezone, Date.now());
+    return metaSpendSyncWindow(env, account, shiftDay(today, -(span - 1)), today, rates, states.get(account.id));
+  }));
+  return {
+    synced: results.filter(r => r.status === 'fulfilled').map(r => r.value),
+    errors: results.map((r, i) => r.status === 'rejected' ? { account: accounts[i].id, error: String(r.reason?.message || r.reason) } : null).filter(Boolean)
+  };
+}
+
+async function metaSpendLive(env, accounts, startMs, endMs, rates) {
+  const now = Date.now();
+  const rows = [], warnings = [], failed = new Set();
+  await Promise.all(accounts.map(async account => {
+    const { since, until } = accountLocalWindow(account, startMs, endMs, now);
+    const key = [account.id, since, until].join('|');
+    const cached = metaSpendLiveCache.get(key);
+    try {
+      let accountRows = cached && cached.expiresAt > now ? cached.rows : null;
+      if (!accountRows) {
+        accountRows = await metaSpendFetchAccount(env, account, since, until, rates);
+        metaSpendLiveCache.set(key, { rows: accountRows, expiresAt: now + META_SPEND_LIVE_TTL_MS });
+        if (metaSpendLiveCache.size > 200) metaSpendLiveCache.delete(metaSpendLiveCache.keys().next().value);
+      }
+      rows.push(...accountRows.filter(row => row.hour_start * 1000 >= startMs && row.hour_start * 1000 < endMs));
+    } catch (error) {
+      failed.add(account.id);
+      warnings.push(`${account.name}: ${String(error.message || 'Meta spend unavailable').slice(0, 200)}`);
+    }
+  }));
+  return { rows, warnings, failed, syncedAt: now };
+}
+
+async function metaSpendStored(env, ctx, accounts, startMs, endMs, rates) {
+  const db = env.DB;
+  await metaSpendSchema(db);
+  const now = Date.now();
+  const states = await metaSpendSyncStates(db);
+  const warnings = [], failed = new Set();
+  await Promise.all(accounts.map(async account => {
+    const state = states.get(account.id);
+    const { since, today } = accountLocalWindow(account, startMs, endMs, now);
+    const floor = shiftDay(today, -(META_SPEND_MAX_BACKFILL_DAYS - 1));
+    const wanted = [since, floor].sort().at(-1);
+    const missingHistory = !state?.covered_from || state.covered_from > wanted;
+    const stale = !state?.last_sync_at || now - state.last_sync_at > META_SPEND_STALE_MS;
+    try {
+      if (missingHistory) {
+        const backfillTo = state?.covered_from ? shiftDay(state.covered_from, -1) : today;
+        await metaSpendSyncWindow(env, account, wanted, backfillTo, rates, state);
+        if (state?.covered_from && stale) {
+          ctx?.waitUntil?.(metaSpendSyncWindow(env, account, shiftDay(today, -(META_SPEND_RECENT_DAYS - 1)), today, rates,
+            { ...state, covered_from: wanted }).catch(() => {}));
+        }
+      } else if (stale) {
+        const refresh = metaSpendSyncWindow(env, account, shiftDay(today, -(META_SPEND_RECENT_DAYS - 1)), today, rates, state);
+        if (ctx?.waitUntil) ctx.waitUntil(refresh.catch(() => {}));
+        else await refresh;
+      }
+    } catch (error) {
+      if (missingHistory) failed.add(account.id);
+      warnings.push(`${account.name}: ${String(error.message || 'Meta spend sync failed').slice(0, 200)}`);
+    }
+  }));
+  const { results } = await db.prepare(`SELECT account_id, campaign_id, campaign_name, hour_start, account_tz, currency,
+      spend, spend_usd, impressions, clicks FROM meta_spend_hourly WHERE hour_start >= ? AND hour_start < ?`)
+    .bind(Math.floor(startMs / 1000), Math.floor(endMs / 1000)).all();
+  const knownIds = await db.prepare('SELECT DISTINCT account_id, campaign_id FROM meta_spend_hourly').all();
+  const fresh = await metaSpendSyncStates(db);
+  const syncedAt = accounts.length ? Math.min(...accounts.map(a => fresh.get(a.id)?.last_sync_at || now)) : now;
+  return { rows: results || [], known: knownIds.results || [], warnings, failed, syncedAt };
+}
+
+/**
+ * Meta campaign spend bucketed by UTC hour for [startMs, endMs).
+ * Uses D1 (binding DB) when bound, otherwise reads the Meta Insights API live with a short cache.
+ */
+async function metaSpendHourly(env, ctx, startMs, endMs) {
+  if (!env.META_SPEND_TOKEN) return { status: 'not_configured', rows: [], accounts: [], known: [], warnings: [], failed: new Set() };
+  let accounts;
+  try {
+    accounts = await metaSpendAccounts(env);
+  } catch (error) {
+    return { status: 'unavailable', rows: [], accounts: [], known: [], failed: new Set(),
+      warnings: [`Meta ad accounts: ${String(error.message || 'unavailable').slice(0, 200)}`] };
+  }
+  const rates = await metaSpendRates(env, accounts.map(a => a.currency));
+  const result = env.DB
+    ? await metaSpendStored(env, ctx, accounts, startMs, endMs, rates)
+    : await metaSpendLive(env, accounts, startMs, endMs, rates);
+  const known = result.known || result.rows.map(row => ({ account_id: row.account_id, campaign_id: row.campaign_id }));
+  const unpriced = accounts.filter(a => metaSpendToUsd(1, a.currency, rates) === null);
+  for (const account of unpriced) result.failed.add(account.id);
+  const missingRates = [...new Set(unpriced.map(a => a.currency))];
+  if (missingRates.length) result.warnings.push(`No USD exchange rate for ${missingRates.join(', ')} (rate service unreachable; FX_USD_RATES can set one); those accounts keep Adjust spend.`);
+  return { status: env.DB ? 'stored' : 'live', accounts, ...result, known };
+}
+
+/**
+ * Replaces Adjust's daily network cost of Meta campaigns with Meta hourly spend re-bucketed into the
+ * report offset, so spend and Adjust revenue share the same calendar day.
+ */
+function alignMetaSpend(rows, meta, offsetMinutes) {
+  const usable = meta.rows.filter(row => row.spend_usd !== null && row.spend_usd !== undefined && !meta.failed.has(row.account_id));
+  const covered = new Set(meta.known.filter(item => !meta.failed.has(item.account_id)).map(item => String(item.campaign_id)));
+  for (const row of meta.rows) if (row.spend_usd === null || row.spend_usd === undefined) covered.delete(String(row.campaign_id));
+  const spendByKey = new Map();
+  for (const row of usable) {
+    if (!covered.has(String(row.campaign_id))) continue;
+    const day = isoDay(row.hour_start * 1000 + offsetMinutes * 60000);
+    const key = day + '\0' + row.campaign_id;
+    const item = spendByKey.get(key) || { day, campaign_id: String(row.campaign_id), campaign_name: row.campaign_name, spend: 0, impressions: 0, clicks: 0 };
+    item.spend += Number(row.spend_usd);
+    item.impressions += Number(row.impressions || 0);
+    item.clicks += Number(row.clicks || 0);
+    spendByKey.set(key, item);
+  }
+  const rowsByKey = new Map(), labelById = new Map();
+  for (const row of rows) {
+    const id = campaignIdFromLabel(row.campaign);
+    if (!id || !covered.has(id)) continue;
+    row.spend_source = 'meta_hourly';
+    row.adjust_network_cost = Number(row.network_cost || 0);
+    row.network_cost = 0;
+    if (!labelById.has(id)) labelById.set(id, row);
+    const key = String(row.day || '').slice(0, 10) + '\0' + id;
+    if (!rowsByKey.has(key)) rowsByKey.set(key, []);
+    rowsByKey.get(key).push(row);
+  }
+  let replaced = 0, added = 0;
+  for (const [key, item] of spendByKey) {
+    const targets = rowsByKey.get(key);
+    if (targets?.length) {
+      const weights = targets.map(r => r.adjust_network_cost || 0);
+      const fallback = targets.map(r => Number(r.installs || 0));
+      const base = weights.some(Boolean) ? weights : fallback.some(Boolean) ? fallback : targets.map(() => 1);
+      const total = base.reduce((sum, value) => sum + value, 0);
+      targets.forEach((target, i) => { target.network_cost = item.spend * base[i] / total; });
+      replaced++;
+      continue;
+    }
+    const template = labelById.get(item.campaign_id);
+    rows.push({
+      day: item.day,
+      app: template?.app ?? 'Unmapped Meta campaign',
+      network: template?.network ?? 'Facebook (Meta spend)',
+      campaign: template?.campaign ?? `${item.campaign_name} (${item.campaign_id})`,
+      installs: 0, clicks: 0, impressions: 0, ad_revenue: 0,
+      network_cost: item.spend,
+      spend_source: 'meta_hourly'
+    });
+    added++;
+  }
+  return { replaced, added, covered_campaigns: covered.size };
+}
+
+function metaSpendSummary(meta, alignment, offsetMinutes) {
+  return {
+    source: meta.status,
+    utc_offset: formatUtcOffset(offsetMinutes),
+    accounts: meta.accounts.map(a => ({ id: a.id, name: a.name, timezone: a.timezone, currency: a.currency, failed: meta.failed?.has(a.id) || false })),
+    synced_at: meta.syncedAt ? new Date(meta.syncedAt).toISOString() : null,
+    covered_campaigns: alignment?.covered_campaigns || 0,
+    warnings: meta.warnings || []
+  };
+}
+
+async function metaSpendRoute(request, env, user) {
+  const url = new URL(request.url);
+  if (url.pathname === '/api/meta-spend/status' && request.method === 'GET') {
+    if (!env.META_SPEND_TOKEN) return json({ configured: false, storage: Boolean(env.DB) });
+    const accounts = await metaSpendAccounts(env).catch(error => ({ error: String(error.message || error) }));
+    let states = [];
+    if (env.DB) {
+      await metaSpendSchema(env.DB);
+      states = [...(await metaSpendSyncStates(env.DB)).values()];
+    }
+    return json({ configured: true, storage: Boolean(env.DB), accounts, sync: states });
+  }
+  if (url.pathname === '/api/meta-spend/sync' && request.method === 'POST') {
+    if (user.role !== 'admin') return json({ error: 'Admin access required.' }, 403);
+    if (request.headers.get('origin') !== url.origin) return json({ error: 'Invalid request origin.' }, 403);
+    if (!env.DB) return json({ error: 'Bind a D1 database as DB to store Meta spend.' }, 409);
+    const days = Number(url.searchParams.get('days') || META_SPEND_RECENT_DAYS);
+    return json(await syncMetaSpendRecent(env, Number.isFinite(days) ? days : META_SPEND_RECENT_DAYS));
+  }
+  return json({ error: 'Not found.' }, 404);
+}

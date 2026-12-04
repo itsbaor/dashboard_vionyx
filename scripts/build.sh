@@ -18,10 +18,13 @@ for marker, path in (
     if page.count(marker) != 1:
         raise SystemExit(f"Expected exactly one {marker} marker in dashboard HTML")
     page = page.replace(marker, (root / path).read_text())
-worker_marker = "/* VIONYX_META_WORKER */"
-if source.count(worker_marker) != 1:
-    raise SystemExit("Expected exactly one Meta worker marker")
-source = source.replace(worker_marker, (root / "worker/meta-campaigns.js").read_text())
+for worker_marker, path in (
+    ("/* VIONYX_META_WORKER */", "worker/meta-campaigns.js"),
+    ("/* VIONYX_META_SPEND */", "worker/meta-spend.js"),
+):
+    if source.count(worker_marker) != 1:
+        raise SystemExit(f"Expected exactly one {worker_marker} marker in worker source")
+    source = source.replace(worker_marker, (root / path).read_text())
 html = base64.b64encode(page.encode()).decode("ascii")
 marker = "__VIONYX_HTML_BASE64__"
 if source.count(marker) != 1:
