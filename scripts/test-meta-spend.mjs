@@ -217,7 +217,16 @@ const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9,
   assert.equal(synced.errors.length, 0);
   const restored = db.raw.prepare("SELECT SUM(spend) AS s FROM meta_spend_hourly WHERE campaign_id = '111111'").get().s;
   assert.equal(restored, 115);
-  console.log('stored mode: backfill once, serve from D1, manual sync replaces revised hours');
+  assert.ok(synced.synced.some(s => s.written > 0), 'revised hours are written');
+
+  const resync = await worker.fetch(new Request(origin + '/api/meta-spend/sync?days=40', {
+    method: 'POST', headers: { cookie, origin }
+  }), env, ctx);
+  const resynced = await resync.json();
+  assert.equal(resynced.errors.length, 0);
+  assert.ok(resynced.synced.every(s => s.written === 0), 'an unchanged window writes nothing');
+  assert.equal(db.raw.prepare("SELECT SUM(spend) AS s FROM meta_spend_hourly WHERE campaign_id = '111111'").get().s, 115);
+  console.log('stored mode: backfill once, serve from D1, sync writes only revised hours');
 }
 
 {

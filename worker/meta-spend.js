@@ -3,7 +3,8 @@ const META_SPEND_BREAKDOWN = 'hourly_stats_aggregated_by_advertiser_time_zone';
 const META_SPEND_RECENT_DAYS = 3;
 const META_SPEND_MAX_BACKFILL_DAYS = 93;
 const META_SPEND_CHUNK_DAYS = 7;
-const META_SPEND_STALE_MS = 30 * 60 * 1000;
+const META_SPEND_STALE_MS = 15 * 60 * 1000;
+const META_SPEND_CONCURRENCY = 6;
 const META_SPEND_LIVE_TTL_MS = 5 * 60 * 1000;
 const META_SPEND_ACCOUNTS_TTL_MS = 60 * 60 * 1000;
 const META_SPEND_INSERT_CHUNK = 400;
@@ -245,7 +246,19 @@ async function metaSpendSchema(db) {
   return metaSpendSchemaReady;
 }
 
-/** Re-pulls local dates [since, until] for one account and replaces the stored hours of that window. */
+function metaSpendRowKey(row) {
+  return row.campaign_id + '\0' + row.hour_start;
+}
+
+function metaSpendRowUnchanged(stored, row) {
+  return stored.campaign_name === row.campaign_name && stored.spend === row.spend && stored.spend_usd === row.spend_usd
+    && stored.impressions === row.impressions && stored.clicks === row.clicks;
+}
+
+/**
+ * Re-pulls local dates [since, until] for one account and makes the stored hours of that window match it.
+ * Only hours whose values changed are written, so frequent refreshes stay cheap in D1 writes.
+ */
 async function metaSpendSyncWindow(env, account, since, until, rates, coverage = {}) {
   const db = env.DB;
   const now = Date.now();
@@ -253,15 +266,24 @@ async function metaSpendSyncWindow(env, account, since, until, rates, coverage =
     const rows = await metaSpendFetchAccount(env, account, since, until, rates);
     const windowStart = zonedHourToUtcMs(account.timezone, since, 0) / 1000;
     const windowEnd = zonedHourToUtcMs(account.timezone, shiftDay(until, 1), 0) / 1000;
+    const { results: storedRows } = await db.prepare(`SELECT campaign_id, hour_start, campaign_name, spend, spend_usd, impressions, clicks
+      FROM meta_spend_hourly WHERE account_id = ? AND hour_start >= ? AND hour_start < ?`)
+      .bind(account.id, windowStart, windowEnd).all();
+    const stored = new Map((storedRows || []).map(row => [metaSpendRowKey(row), row]));
     const insert = db.prepare(`INSERT OR REPLACE INTO meta_spend_hourly
       (account_id, campaign_id, hour_start, campaign_name, account_tz, currency, spend, spend_usd, impressions, clicks, pulled_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-    const statements = [
-      db.prepare('DELETE FROM meta_spend_hourly WHERE account_id = ? AND hour_start >= ? AND hour_start < ?')
-        .bind(account.id, windowStart, windowEnd),
-      ...rows.map(row => insert.bind(row.account_id, row.campaign_id, row.hour_start, row.campaign_name, row.account_tz,
-        row.currency, row.spend, row.spend_usd, row.impressions, row.clicks, now))
-    ];
+    const remove = db.prepare('DELETE FROM meta_spend_hourly WHERE account_id = ? AND campaign_id = ? AND hour_start = ?');
+    const statements = [];
+    for (const row of rows) {
+      const key = metaSpendRowKey(row);
+      const previous = stored.get(key);
+      stored.delete(key);
+      if (previous && metaSpendRowUnchanged(previous, row)) continue;
+      statements.push(insert.bind(row.account_id, row.campaign_id, row.hour_start, row.campaign_name, row.account_tz,
+        row.currency, row.spend, row.spend_usd, row.impressions, row.clicks, now));
+    }
+    for (const gone of stored.values()) statements.push(remove.bind(account.id, gone.campaign_id, gone.hour_start));
     for (let i = 0; i < statements.length; i += META_SPEND_INSERT_CHUNK) {
       await db.batch(statements.slice(i, i + META_SPEND_INSERT_CHUNK));
     }
@@ -271,7 +293,7 @@ async function metaSpendSyncWindow(env, account, since, until, rates, coverage =
       (account_id, account_name, account_tz, currency, covered_from, covered_to, last_sync_at, last_error)
       VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`)
       .bind(account.id, account.name, account.timezone, account.currency, coveredFrom, coveredTo, now).run();
-    return { account: account.id, rows: rows.length };
+    return { account: account.id, rows: rows.length, written: statements.length };
   } catch (error) {
     await db.prepare(`INSERT INTO meta_spend_sync (account_id, account_name, account_tz, currency, last_error)
       VALUES (?, ?, ?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET last_error = excluded.last_error`)
@@ -286,6 +308,27 @@ async function metaSpendSyncStates(db) {
   return new Map((results || []).map(row => [row.account_id, row]));
 }
 
+/**
+ * Runs task over items with at most META_SPEND_CONCURRENCY in flight and settles like Promise.allSettled.
+ * Workers queue outbound connections beyond a small limit, and a queued Meta call would spend its timeout waiting.
+ */
+async function metaSpendSettleEach(items, task) {
+  const results = new Array(items.length);
+  let next = 0;
+  const run = async () => {
+    while (next < items.length) {
+      const index = next++;
+      try {
+        results[index] = { status: 'fulfilled', value: await task(items[index]) };
+      } catch (reason) {
+        results[index] = { status: 'rejected', reason };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(META_SPEND_CONCURRENCY, items.length) }, run));
+  return results;
+}
+
 /** Refreshes the most recent local days of every ad account (cron and manual sync). */
 async function syncMetaSpendRecent(env, days = META_SPEND_RECENT_DAYS) {
   if (!env.META_SPEND_TOKEN || !env.DB) return { synced: [], errors: [{ error: 'Meta spend sync is not configured' }] };
@@ -294,10 +337,10 @@ async function syncMetaSpendRecent(env, days = META_SPEND_RECENT_DAYS) {
   const rates = await metaSpendRates(env, accounts.map(a => a.currency));
   const states = await metaSpendSyncStates(env.DB);
   const span = Math.min(Math.max(1, days), META_SPEND_MAX_BACKFILL_DAYS);
-  const results = await Promise.allSettled(accounts.map(account => {
+  const results = await metaSpendSettleEach(accounts, account => {
     const today = zonedDay(account.timezone, Date.now());
     return metaSpendSyncWindow(env, account, shiftDay(today, -(span - 1)), today, rates, states.get(account.id));
-  }));
+  });
   return {
     synced: results.filter(r => r.status === 'fulfilled').map(r => r.value),
     errors: results.map((r, i) => r.status === 'rejected' ? { account: accounts[i].id, error: String(r.reason?.message || r.reason) } : null).filter(Boolean)
@@ -307,7 +350,7 @@ async function syncMetaSpendRecent(env, days = META_SPEND_RECENT_DAYS) {
 async function metaSpendLive(env, accounts, startMs, endMs, rates) {
   const now = Date.now();
   const rows = [], warnings = [], failed = new Set();
-  await Promise.all(accounts.map(async account => {
+  await metaSpendSettleEach(accounts, async account => {
     const { since, until } = accountLocalWindow(account, startMs, endMs, now);
     const key = [account.id, since, until].join('|');
     const cached = metaSpendLiveCache.get(key);
@@ -316,14 +359,14 @@ async function metaSpendLive(env, accounts, startMs, endMs, rates) {
       if (!accountRows) {
         accountRows = await metaSpendFetchAccount(env, account, since, until, rates);
         metaSpendLiveCache.set(key, { rows: accountRows, expiresAt: now + META_SPEND_LIVE_TTL_MS });
-        if (metaSpendLiveCache.size > 200) metaSpendLiveCache.delete(metaSpendLiveCache.keys().next().value);
+        if (metaSpendLiveCache.size > 1000) metaSpendLiveCache.delete(metaSpendLiveCache.keys().next().value);
       }
       rows.push(...accountRows.filter(row => row.hour_start * 1000 >= startMs && row.hour_start * 1000 < endMs));
     } catch (error) {
       failed.add(account.id);
       warnings.push(`${account.name}: ${String(error.message || 'Meta spend unavailable').slice(0, 200)}`);
     }
-  }));
+  });
   return { rows, warnings, failed, syncedAt: now };
 }
 
@@ -332,8 +375,8 @@ async function metaSpendStored(env, ctx, accounts, startMs, endMs, rates) {
   await metaSpendSchema(db);
   const now = Date.now();
   const states = await metaSpendSyncStates(db);
-  const warnings = [], failed = new Set();
-  await Promise.all(accounts.map(async account => {
+  const warnings = [], failed = new Set(), refreshes = [];
+  await metaSpendSettleEach(accounts, async account => {
     const state = states.get(account.id);
     const { since, today } = accountLocalWindow(account, startMs, endMs, now);
     const floor = shiftDay(today, -(META_SPEND_MAX_BACKFILL_DAYS - 1));
@@ -344,20 +387,22 @@ async function metaSpendStored(env, ctx, accounts, startMs, endMs, rates) {
       if (missingHistory) {
         const backfillTo = state?.covered_from ? shiftDay(state.covered_from, -1) : today;
         await metaSpendSyncWindow(env, account, wanted, backfillTo, rates, state);
-        if (state?.covered_from && stale) {
-          ctx?.waitUntil?.(metaSpendSyncWindow(env, account, shiftDay(today, -(META_SPEND_RECENT_DAYS - 1)), today, rates,
-            { ...state, covered_from: wanted }).catch(() => {}));
-        }
+        if (state?.covered_from && stale) refreshes.push({ account, today, coverage: { ...state, covered_from: wanted } });
       } else if (stale) {
-        const refresh = metaSpendSyncWindow(env, account, shiftDay(today, -(META_SPEND_RECENT_DAYS - 1)), today, rates, state);
-        if (ctx?.waitUntil) ctx.waitUntil(refresh.catch(() => {}));
-        else await refresh;
+        refreshes.push({ account, today, coverage: state });
       }
     } catch (error) {
       if (missingHistory) failed.add(account.id);
       warnings.push(`${account.name}: ${String(error.message || 'Meta spend sync failed').slice(0, 200)}`);
     }
-  }));
+  });
+  if (refreshes.length) {
+    refreshes.sort((a, b) => (a.coverage?.last_sync_at || 0) - (b.coverage?.last_sync_at || 0));
+    const refresh = metaSpendSettleEach(refreshes, ({ account, today, coverage }) =>
+      metaSpendSyncWindow(env, account, shiftDay(today, -(META_SPEND_RECENT_DAYS - 1)), today, rates, coverage));
+    if (ctx?.waitUntil) ctx.waitUntil(refresh);
+    else await refresh;
+  }
   const { results } = await db.prepare(`SELECT account_id, campaign_id, campaign_name, hour_start, account_tz, currency,
       spend, spend_usd, impressions, clicks FROM meta_spend_hourly WHERE hour_start >= ? AND hour_start < ?`)
     .bind(Math.floor(startMs / 1000), Math.floor(endMs / 1000)).all();

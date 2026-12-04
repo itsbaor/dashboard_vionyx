@@ -26,7 +26,7 @@ spend; other networks keep Adjust cost. AdMob revenue stays in the AdMob account
 | `META_SPEND_TOKEN` | System user token with `ads_read` on the ad accounts. Without it, spend comes from Adjust as before. |
 | `META_AD_ACCOUNT_IDS` | Optional comma list (`act_123,act_456`). Defaults to every account the token can read. |
 | `FX_USD_RATES` | Optional. Non-USD accounts are converted with daily market rates fetched automatically (cached 6 hours). Set JSON of units per USD, e.g. `{"VND":26000}`, only to pin a rate. If no rate is available, that account keeps Adjust spend. |
-| `DB` (D1 binding) | Optional. Stores hourly spend; the first request backfills, then the last 3 days refresh every 30 minutes. Without it, Meta is read live with a 5-minute cache. |
+| `DB` (D1 binding) | Optional. Stores hourly spend; the first request backfills, then the last 3 days refresh in the background once they are 15 minutes old, writing only hours that changed. Without it, Meta is read live with a 5-minute cache. |
 | Cron trigger | Optional. The `scheduled` handler refreshes the last 3 days of every account. |
 
 Admin endpoints: `GET /api/meta-spend/status`, `POST /api/meta-spend/sync?days=N` (needs `DB`).
