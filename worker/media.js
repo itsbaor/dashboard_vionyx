@@ -1,6 +1,8 @@
-// Team media library: originals live in R2 (binding MEDIA), so they outlive any Meta ad account.
-// Browsers upload in 48 MiB parts (each request stays under the platform body limit);
-// /api/meta/push later copies an item into whichever ad account a campaign uses.
+// Team media library: R2 (binding MEDIA) is a transit stop, not an archive. An original stays MEDIA_KEEP
+// after upload (an R2 lifecycle rule on the media/ prefix deletes it), long enough to copy it into ad accounts;
+// the row, thumbnail and the list of accounts that have it stay. Copying into another account after that
+// pulls the video back from an account that already has it on Meta (images: Meta's copy_from).
+// Browsers upload in 48 MiB parts (each request stays under the platform body limit).
 const MEDIA_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS media_library (
     id TEXT PRIMARY KEY,
@@ -36,6 +38,8 @@ const MEDIA_TYPES = {
 const MEDIA_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const mediaError = (message, status = 400) => Object.assign(new Error(message), { status });
 const mediaKey = id => 'media/' + id;
+const MEDIA_KEEP = 48 * 3600000;
+const mediaKept = row => Number(row.created_at) + MEDIA_KEEP > Date.now();
 const mediaThumbKey = id => 'thumbs/' + id;
 let mediaSchemaReady = null;
 
@@ -69,6 +73,7 @@ function mediaPublic(row, metaIds = {}) {
     duration: row.duration || 0, width: row.width || 0, height: row.height || 0,
     thumb: row.has_thumb ? '/api/media/thumb/' + row.id : '', uploaded_by: row.uploaded_by,
     created_at: row.created_at, meta_id: metaIds[row.id] || '',
+    kept_until: Number(row.created_at) + MEDIA_KEEP, original: mediaKept(row),
     accounts: String(row.account_ids || '').split(',').filter(Boolean)
   };
 }
@@ -101,6 +106,7 @@ async function mediaRoute(request, env, user) {
     if (method !== 'GET' && request.headers.get('origin') !== url.origin) throw mediaError('Invalid request origin.', 403);
     await mediaReady(env);
     if (method === 'GET' && path === 'list') {
+      await mediaSweep(env);
       const kind = url.searchParams.get('kind');
       if (!['video', 'image', 'all'].includes(kind)) throw mediaError('Choose video, image or all.');
       const { results } = await env.DB.prepare(`SELECT media_library.*, (SELECT group_concat(account_id) FROM media_meta WHERE media_meta.media_id = media_library.id) AS account_ids
@@ -215,6 +221,51 @@ async function mediaRoute(request, env, user) {
   }
 }
 
+// Rows whose original has expired and that never reached any ad account point at nothing, and uploads
+// abandoned for a day are dead: both are removed (with their thumbnails) when the list is read.
+let mediaSweptAt = 0;
+async function mediaSweep(env) {
+  if (Date.now() - mediaSweptAt < 600000) return;
+  mediaSweptAt = Date.now();
+  const { results } = await env.DB.prepare(`SELECT id, upload_id, status FROM media_library
+    WHERE (status = 'ready' AND created_at < ? AND NOT EXISTS (SELECT 1 FROM media_meta WHERE media_meta.media_id = media_library.id))
+       OR (status = 'uploading' AND created_at < ?) LIMIT 500`).bind(Date.now() - MEDIA_KEEP, Date.now() - 86400000).all();
+  if (!results.length) return;
+  for (const row of results) {
+    if (row.status === 'uploading' && row.upload_id) await env.MEDIA.resumeMultipartUpload(mediaKey(row.id), row.upload_id).abort().catch(() => {});
+  }
+  await env.MEDIA.delete(results.flatMap(row => [mediaKey(row.id), mediaThumbKey(row.id)])).catch(() => {});
+  await env.DB.batch(results.map(row => env.DB.prepare('DELETE FROM media_library WHERE id = ?').bind(row.id)));
+}
+
+// Once the original is gone, a copy into a new account comes from an account that already has the file.
+async function metaPushFromMeta(env, token, account, row, remember) {
+  const { results } = await env.DB.prepare('SELECT account_id, meta_id FROM media_meta WHERE media_id = ? AND account_id != ? ORDER BY created_at DESC LIMIT 5').bind(row.id, account).all();
+  let lastError = null;
+  for (const copy of results) {
+    try {
+      if (row.kind === 'image') {
+        const payload = await metaGraph(token, account + '/adimages', { body: { copy_from: { source_account_id: copy.account_id.replace(/^act_/, ''), hash: copy.meta_id } } });
+        const image = Object.values(payload.images || {})[0];
+        if (!image?.hash) throw metaError('Meta did not return the copied image hash.', 502);
+        await remember(image.hash);
+        return { done: true, kind: 'image', hash: image.hash };
+      }
+      const video = await metaGraph(token, copy.meta_id, { params: { fields: 'source' } });
+      if (!/^https:\/\//.test(String(video.source || ''))) throw metaError('Meta has no downloadable file for this video yet.', 409);
+      const made = await metaGraph(token, account + '/advideos', { body: { file_url: video.source, name: row.name, title: row.name }, timeout: 90000 });
+      if (!metaId(made.id)) throw metaError('Meta did not return the copied video ID.', 502);
+      await remember(made.id);
+      return { done: true, kind: 'video', id: String(made.id), from: copy.account_id };
+    } catch (error) {
+      if ([401, 429].includes(error.status)) throw error;
+      lastError = error;
+    }
+  }
+  throw metaError('File gốc đã hết hạn lưu trên tool (48 giờ) và không lấy lại được từ acc nào đã có video này'
+    + (lastError ? ` (${String(lastError.message).slice(0, 160)})` : '') + '. Hãy up lại file.', 410);
+}
+
 // Copies one library item into an ad account. Images go up in one request. Videos use Meta's
 // chunked upload; each call moves as many chunks as fit in ~20 s and returns where it stopped,
 // so the browser keeps calling until done (a 4 GB file never has to fit in one request).
@@ -286,6 +337,7 @@ async function metaPush(env, token, account, input, origin = '') {
   }
   const remember = id => env.DB.prepare('INSERT OR REPLACE INTO media_meta (media_id, account_id, meta_id, created_at) VALUES (?, ?, ?, ?)')
     .bind(row.id, account, id, Date.now()).run();
+  if (!input.upload && !await env.MEDIA.head(mediaKey(row.id))) return metaPushFromMeta(env, token, account, row, remember);
   if (row.kind === 'image') {
     const object = await env.MEDIA.get(mediaKey(row.id));
     if (!object) throw metaError('The library file is missing.', 404);

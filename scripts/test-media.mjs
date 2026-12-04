@@ -6,7 +6,7 @@ const text = await readFile(new URL('../dist/server/index.js', import.meta.url),
 const worker = (await import('data:text/javascript;base64,' + Buffer.from(text).toString('base64'))).default;
 const origin = 'https://dashboard.example.test';
 const teamToken = 'team-token-for-local-mock-only-12345678901234567890';
-const account = 'act_100001';
+const account = 'act_100001', account2 = 'act_100002';
 const PART = 48 * 1024 * 1024;
 const CHUNK = 16 * 1024 * 1024 + 3;
 
@@ -54,7 +54,7 @@ const r2 = {
 
 // ---- fake Meta: chunked video upload in ~16 MB steps, image upload, video existence
 const metaVideos = new Map();
-let session = null, failNextTransfer = false, throttleReads = false, linkMode = 'fail', linkUrl = '', linkFetched = null;
+let fromMeta = [], session = null, failNextTransfer = false, throttleReads = false, linkMode = 'fail', linkUrl = '', linkFetched = null;
 globalThis.fetch = async (resource, options = {}) => {
   const url = new URL(resource);
   assert.equal(url.hostname, 'graph.facebook.com');
@@ -62,6 +62,17 @@ globalThis.fetch = async (resource, options = {}) => {
   if (options.method === 'POST') {
     const body = options.body instanceof FormData ? options.body : new URLSearchParams(options.body);
     if (path === account + '/adimages') return Response.json({ images: { 'x.jpg': { hash: 'abcdef0123456789' } } });
+    if (path === account2 + '/adimages') {
+      // Image copied between ad accounts by Meta itself.
+      assert.deepEqual(JSON.parse(body.get('copy_from')), { source_account_id: account.slice(4), hash: 'abcdef0123456789' });
+      return Response.json({ images: { 'x.jpg': { hash: 'fedcba9876543210' } } });
+    }
+    if (path === account2 + '/advideos') {
+      // Video pulled back from the copy that already lives on Meta.
+      fromMeta.push(body.get('file_url'));
+      metaVideos.set('400300', Buffer.alloc(0));
+      return Response.json({ id: '400300' });
+    }
     assert.equal(path, account + '/advideos');
     if (body.get('file_url')) {
       // Meta downloads the file itself from the signed link.
@@ -93,7 +104,8 @@ globalThis.fetch = async (resource, options = {}) => {
   }
   if (path === 'me') return Response.json({ id: '200002', name: 'Fixture system user' });
   if (path === 'me/permissions') return Response.json({ data: [{ permission: 'ads_management', status: 'granted' }] });
-  if (path === account) return Response.json({ id: path, currency: 'USD', account_status: 1 });
+  if (path === account || path === account2) return Response.json({ id: path, currency: 'USD', account_status: 1 });
+  if (url.searchParams.get('fields') === 'source' && metaVideos.has(path)) return Response.json({ id: path, source: `https://video.xx.fbcdn.net/v/${path}.mp4?oh=sig` });
   if (throttleReads) return Response.json({ error: { code: 80004, message: 'There have been too many calls to this ad-account.' } }, { status: 400 });
   if (metaVideos.has(path)) return Response.json({ id: path });
   throw new Error('Unexpected fixture path ' + path);
@@ -235,13 +247,46 @@ assert.equal((await (await call('/api/media/item?id=' + id, { cookies: member })
 assert.equal((await call('/api/media/item?id=' + adminImage.id, { cookies: member })).status, 409);
 assert.equal((await call('/api/media/upload/abort', { cookies: admin, data: { id: adminImage.id } })).status, 200);
 
+// Transit: originals expire 48 h after upload (R2 lifecycle). Copies into new accounts then come from Meta,
+// and files that never reached any account are cleared from the list.
+const orphanBytes = Buffer.from('never-copied');
+const uploadSmall = async name => {
+  const started = await (await call('/api/media/upload/start', { cookies: member, data: { name, type: 'video/mp4', size: orphanBytes.length } })).json();
+  const part = await (await call(`/api/media/upload/part?id=${started.id}&part=1`, { method: 'PUT', cookies: member, body: orphanBytes, headers: { 'content-length': String(orphanBytes.length) } })).json();
+  assert.equal((await call('/api/media/upload/complete', { cookies: member, data: { id: started.id, parts: [part] } })).status, 200);
+  await r2.put('thumbs/' + started.id, Buffer.from('jpg'));
+  return started.id;
+};
+const orphan = await uploadSmall('Orphan.mp4');
+const fresh = (await (await call('/api/media/list?kind=all', { cookies: member })).json()).rows.find(row => row.id === orphan);
+assert.equal(fresh.original, true);
+assert.ok(Math.abs(fresh.kept_until - (fresh.created_at + 48 * 3600000)) < 1);
+sqlite.prepare('UPDATE media_library SET created_at = created_at - ?').run(49 * 3600000);
+for (const key of [...objects.keys()]) if (key.startsWith('media/')) objects.delete(key);
+assert.deepEqual(await (await call('/api/meta/push', { cookies: member, data: { account: account2, mediaId: id } })).json(), { done: true, kind: 'video', id: '400300', from: account });
+assert.deepEqual(fromMeta, ['https://video.xx.fbcdn.net/v/400100.mp4?oh=sig']);
+assert.deepEqual(await (await call('/api/meta/push', { cookies: member, data: { account: account2, mediaId: imageStart.id } })).json(), { done: true, kind: 'image', hash: 'fedcba9876543210' });
+// Already there: answered from the record, nothing copied again.
+assert.deepEqual(await (await call('/api/meta/push', { cookies: member, data: { account: account2, mediaId: id } })).json(), { done: true, kind: 'video', id: '400300' });
+assert.equal(fromMeta.length, 1);
+const lost = await call('/api/meta/push', { cookies: member, data: { account: account2, mediaId: orphan } });
+assert.equal(lost.status, 410);
+assert.match((await lost.json()).error, /up lại file/);
+const clock = Date.now;
+Date.now = () => clock() + 15 * 60000;
+const after = (await (await call('/api/media/list?kind=all', { cookies: member })).json()).rows;
+Date.now = clock;
+assert.deepEqual(after.map(row => [row.name, row.original, row.accounts.sort()]), [['banner.png', false, [account, account2]], ['Hook final.mp4', false, [account, account2]]]);
+assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM media_library WHERE id = ?').get(orphan).n, 0);
+assert.equal(objects.has('thumbs/' + orphan), false);
+assert.equal(objects.has('thumbs/' + id), true);
+
 // Only the uploader or an admin can delete; deleting removes the file, thumbnail and account links.
 const otherUa = { ...env };
 assert.equal((await call('/api/media/delete', { cookies: admin, data: { id: imageStart.id } })).status, 200);
-assert.equal(objects.has('media/' + imageStart.id), false);
 assert.equal((await call('/api/media/delete', { cookies: member, data: { id } })).status, 200);
 assert.equal(objects.has('thumbs/' + id), false);
 assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM media_meta').get().n, 0);
 assert.equal((await call('/api/media/list?kind=video', { cookies: member, })).status, 200);
 assert.equal((await worker.fetch(new Request(origin + '/api/media/list?kind=video', { headers: { cookie: member } }), { ...otherUa, MEDIA: undefined })).status, 503);
-console.log('Media library: chunked R2 upload, thumbnails, list, chunked Meta push, image push, library page (all kinds, detail, ranged preview, download, rename), delete passed.');
+console.log('Media library: chunked R2 upload, thumbnails, list, chunked Meta push, image push, library page (all kinds, detail, ranged preview, download, rename), transit expiry (copy from Meta, sweep), delete passed.');

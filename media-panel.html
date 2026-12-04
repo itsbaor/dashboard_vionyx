@@ -77,6 +77,8 @@
   .ml-sub{margin:0;color:var(--muted,#8290a5);font-size:13px}
   .ml-dialog{width:min(620px,calc(100vw - 24px));max-height:calc(100vh - 40px);padding:0;border:0;border-radius:14px;box-shadow:0 24px 60px #0c152540}
   .ml-qrow small[data-wait="true"]{color:#b7791f}
+  .ml-transit{margin:8px 0 0;font-size:12.5px;color:var(--muted,#8290a5)}.ml-transit b{color:#b7791f}
+  .ml-keep{display:block;font-size:11.5px;color:var(--muted,#8290a5)}
   .ml-dialog .btn:disabled{opacity:.45;cursor:not-allowed;filter:grayscale(.3);box-shadow:none}
   .ml-dialog::backdrop{background:#0c152566}
   .ml-dialog form{display:flex;flex-direction:column;max-height:calc(100vh - 40px)}
@@ -113,6 +115,7 @@
       <button class="btn" type="button" id="media-auto-pick">Chọn ad account</button>
       <button class="btn" type="button" id="media-auto-clear" hidden>Bỏ</button>
     </div>
+    <p class="ml-transit">Tool là trạm trung chuyển: file gốc giữ <b>48 giờ</b> để copy sang ad account rồi tự xoá. Video vẫn nằm trên các acc đã copy; file chưa copy sang acc nào sẽ bị xoá hẳn.</p>
     <div class="ml-queue" id="media-queue" aria-live="polite"></div>
   </section>
   <section class="ml-card">

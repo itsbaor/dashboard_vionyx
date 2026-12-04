@@ -213,12 +213,19 @@ const mediaLibrary = (() => {
     if (item.kind === 'video' && item.duration) thumb.append(element('span', 'ml-duration', clock(item.duration)));
     const name = element('span', 'ml-name', item.name);
     const meta = element('span', 'ml-meta', `${megabytes(item.size)} · ${item.uploaded_by}`);
+    meta.append(element('small', 'ml-keep', keepText(item)));
     const count = item.accounts.length;
     const badge = element('span', 'ml-badge', count ? `Có trên ${count} acc` : 'Chưa copy');
     badge.dataset.on = String(Boolean(count));
     open.append(thumb, name, meta, badge);
     card.append(open, check);
     return card;
+  }
+  // Originals stay 48 hours (long enough to copy into ad accounts), then only the copies on Meta remain.
+  function keepText(item) {
+    if (item.original === false) return 'File gốc đã xoá · chỉ còn trên Meta';
+    const hours = Math.max(0, Math.round((item.kept_until - Date.now()) / 3600000));
+    return !item.kept_until ? '' : hours >= 1 ? `File gốc tự xoá sau ${hours} giờ` : 'File gốc sắp tự xoá';
   }
   function render() {
     const total = items.reduce((sum, item) => sum + item.size, 0);
@@ -346,10 +353,11 @@ const mediaLibrary = (() => {
     let data;
     try { data = await request('/api/media/item?id=' + id); } catch (error) { body.replaceChildren(element('p', 'meta-status', error.message)); return; }
     if (detail !== id) return;
-    const preview = item.kind === 'video' ? element('video', 'ml-preview') : element('img', 'ml-preview');
-    if (item.kind === 'video') { preview.controls = true; preview.preload = 'metadata'; if (item.thumb) preview.poster = item.thumb; }
-    else preview.alt = item.name;
-    preview.src = '/api/media/file/' + id;
+    const original = item.original !== false;
+    const preview = item.kind === 'video' && original ? element('video', 'ml-preview') : element('img', 'ml-preview');
+    if (!original) { preview.alt = item.name; if (item.thumb) preview.src = item.thumb; else preview.hidden = true; }
+    else if (item.kind === 'video') { preview.controls = true; preview.preload = 'metadata'; if (item.thumb) preview.poster = item.thumb; preview.src = '/api/media/file/' + id; }
+    else { preview.alt = item.name; preview.src = '/api/media/file/' + id; }
     const facts = element('dl', 'ml-facts');
     const fact = (label, value) => { if (value) facts.append(element('dt', '', label), element('dd', '', value)); };
     fact('Dung lượng', megabytes(item.size));
@@ -357,7 +365,11 @@ const mediaLibrary = (() => {
     fact('Kích thước', item.width ? `${item.width} × ${item.height}` : '');
     fact('Người up', item.uploaded_by);
     fact('Ngày up', new Date(item.created_at).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }));
+    fact('File gốc', original
+      ? 'Tự xoá lúc ' + new Date(item.kept_until).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+      : 'Đã xoá khỏi tool, video vẫn nằm trên các acc bên dưới');
     const nodes = [preview];
+    if (!original) nodes.push(element('p', 'ml-sub', 'Copy sang acc mới vẫn được: tool lấy video từ một acc đã có trên Meta.'));
     if (canEdit(item)) {
       const rename = element('form', 'ml-rename');
       const input = element('input'); input.value = item.name; input.maxLength = 200; input.setAttribute('aria-label', 'Tên file');
@@ -389,7 +401,8 @@ const mediaLibrary = (() => {
     const copyButton = element('button', 'btn primary', 'Copy sang ad account'); copyButton.type = 'button';
     copyButton.onclick = () => openCopy([id]);
     const download = element('a', 'btn', 'Tải về'); download.href = `/api/media/file/${id}?download=1`; download.download = item.name;
-    actions.append(copyButton, download);
+    actions.append(copyButton);
+    if (original) actions.append(download);
     if (canEdit(item)) {
       const remove = element('button', 'btn ml-danger', 'Xoá'); remove.type = 'button';
       remove.onclick = () => removeItems([id]);
@@ -550,9 +563,11 @@ const mediaLibrary = (() => {
   }
   // ---- download and delete
   async function downloadItems(ids) {
+    const gone = ids.map(byId).filter(item => item && item.original === false).length;
+    if (gone) message(`${gone} file đã hết hạn lưu file gốc (48 giờ) nên không tải về được, chỉ còn trên Meta.`, true);
     for (const id of ids) {
       const item = byId(id);
-      if (!item) continue;
+      if (!item || item.original === false) continue;
       const link = element('a'); link.href = `/api/media/file/${id}?download=1`; link.download = item.name;
       document.body.append(link); link.click(); link.remove();
       await new Promise(resolve => setTimeout(resolve, 700));
