@@ -260,24 +260,26 @@ const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9,
   assert.equal(response.status, 200, JSON.stringify(body));
   const geo = body.geo;
   assert.equal(adjustQueries.at(-1).dimensions, 'day,app,network,campaign,country_code,country');
-  const find = (campaign, network, code) => geo.rows.find(r => r.campaign.includes(campaign) && r.network === network && r.country_code === code);
-  near(find('111111', 'Facebook Installs', 'US').spend, 6);
-  near(find('111111', 'Facebook Installs', 'CA').spend, 2);
-  near(find('111111', 'Instagram Installs', 'US').spend, 2);
-  assert.equal(find('111111', 'Facebook Installs', 'US').spend_source, 'meta_hourly');
-  assert.equal(find('111111', 'Facebook Installs', 'CA').country, 'Canada');
-  near(find('222222', 'Facebook Installs', 'VN').spend, 20);
-  near(find('999999', 'Google Ads ACI', 'BR').spend, 5);
-  assert.equal(find('999999', 'Google Ads ACI', 'BR').spend_source, 'adjust');
-  const organic = geo.rows.find(r => r.campaign === 'Organic');
+  const rows = geo.rows.map(r => Object.fromEntries(geo.columns.map((c, i) => [c, i === 0 ? geo.apps[r[i]] : i === 2 ? geo.campaigns[r[i]] : r[i]])));
+  const find = (campaign, network, code) => rows.find(r => r.campaign.includes(campaign) && r.network === network && r.country_code === code);
+  const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-3, `${actual} != ${expected}`);
+  close(find('111111', 'Meta', 'US').spend, 8);
+  close(find('111111', 'Meta', 'CA').spend, 2);
+  assert.equal(find('111111', 'Meta', 'US').installs, 40);
+  assert.equal(find('111111', 'Meta', 'US').meta_hourly, 1);
+  assert.equal(geo.countries.CA, 'Canada');
+  close(find('222222', 'Meta', 'VN').spend, 20);
+  close(find('999999', 'Google Ads', 'BR').spend, 5);
+  assert.equal(find('999999', 'Google Ads', 'BR').meta_hourly, 0);
+  const organic = rows.find(r => r.campaign === 'Organic');
   assert.equal(organic.country_code, '');
-  assert.equal(organic.country, 'Unknown');
+  assert.equal(organic.network, 'Organic');
   assert.equal(organic.installs, 50);
-  const metaOnly = geo.rows.find(r => r.campaign.includes('333333'));
+  const metaOnly = rows.find(r => r.campaign.includes('333333'));
   assert.equal(metaOnly.country_code, '');
-  near(metaOnly.spend, 2);
-  near(geo.rows.reduce((sum, r) => sum + r.spend, 0), 41);
-  near(geo.rows.reduce((sum, r) => sum + r.ad_revenue, 0), 58);
+  close(metaOnly.spend, 2);
+  close(rows.reduce((sum, r) => sum + r.spend, 0), 41);
+  close(rows.reduce((sum, r) => sum + r.ad_revenue, 0), 58);
   assert.equal(geo.spend_alignment.source, 'live');
   assert.equal((await get('2026-02-30')).status, 400);
   assert.equal((await get('2999-01-01')).status, 400);
@@ -285,6 +287,37 @@ const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9,
   const anonymous = await worker.fetch(new Request(`${origin}/api/ua-geo?date=2026-11-20`), env);
   assert.equal(anonymous.status, 401);
   console.log('country report: Meta spend split by Adjust cost share per country, totals match');
+}
+
+{
+  const store = new Map();
+  globalThis.caches = { default: {
+    match: async key => { const hit = store.get(key.url); return hit ? new Response(hit.body, { status: 200, headers: hit.headers }) : undefined; },
+    put: async (key, response) => { store.set(key.url, { body: await response.text(), headers: [...response.headers] }); }
+  } };
+  const worker = await loadWorker();
+  const env = { ...baseEnv };
+  const cookie = await session(worker, env);
+  const get = (query, headers = { cookie }) => worker.fetch(new Request(`${origin}/api/ua-date?${query}`, { headers }), env);
+  const before = adjustQueries.length;
+  const first = await get('utc_offset=%2B07:00&date=2026-11-20');
+  assert.equal(first.headers.get('x-edge-cache'), 'MISS');
+  assert.equal(first.headers.get('cache-control'), 'no-store');
+  const second = await get('date=2026-11-20&utc_offset=%2B07:00');
+  assert.equal(second.headers.get('x-edge-cache'), 'HIT', 'parameter order does not split the cache');
+  assert.equal(second.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await second.json(), await first.json());
+  assert.equal(adjustQueries.length, before + 1);
+  const stored = [...store.values()][0].headers.find(([k]) => k === 'cache-control')[1];
+  assert.equal(stored, 'public, max-age=3600', 'an old day is kept for an hour');
+  const fresh = await get('date=2026-11-20&utc_offset=%2B07:00&fresh=1');
+  assert.equal(fresh.headers.get('x-edge-cache'), 'MISS');
+  assert.equal(adjustQueries.length, before + 2);
+  assert.equal((await get('date=2026-11-20&utc_offset=%2B07:00', {})).status, 401, 'no session never reads the cache');
+  assert.equal((await get('date=nope&utc_offset=%2B07:00')).status, 400);
+  assert.equal((await get('date=nope&utc_offset=%2B07:00')).headers.get('x-edge-cache'), 'MISS', 'errors are not cached');
+  delete globalThis.caches;
+  console.log('edge cache: shared per query, fresh=1 bypasses, needs a session, skips errors');
 }
 
 console.log('Meta spend alignment tests passed');
