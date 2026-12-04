@@ -42,6 +42,13 @@ async function readMeta(request, env) {
   }
 }
 
+const META_THROTTLE_HINTS = {
+  4: 'Meta (#4): app Meta dùng để tạo token đã chạm giới hạn số lần gọi API trong giờ, tính chung cho mọi người dùng app đó. Đợi khoảng 1 giờ rồi thử lại, hoặc tạo token mới và ở mục Meta App chọn app riêng của công ty, không dùng app mặc định "Graph API Explorer".',
+  17: 'Meta (#17): tài khoản Meta này đang gọi API quá nhiều. Đợi vài phút rồi thử lại.',
+  32: 'Meta (#32): Page này đang bị Meta giới hạn số lần gọi API. Đợi vài phút rồi thử lại.',
+  613: 'Meta (#613): đang gọi API quá nhanh. Đợi vài phút rồi thử lại.'
+};
+
 async function metaGraph(token, path, { params = {}, body } = {}) {
   const url = new URL(path, META_GRAPH);
   url.search = new URLSearchParams(params);
@@ -67,6 +74,8 @@ async function metaGraph(token, path, { params = {}, body } = {}) {
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || payload.error || !Object.keys(payload).length) {
     const error = payload.error || {};
+    const throttled = META_THROTTLE_HINTS[error.code];
+    if (throttled) throw metaError(throttled, 429);
     const detail = String(error.error_user_msg || error.message || 'Meta rejected this request.')
       .replaceAll(token, '[redacted]').slice(0, 450);
     throw metaError(detail + (error.error_subcode ? ` (Meta ${error.error_subcode})` : ''),
