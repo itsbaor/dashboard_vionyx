@@ -158,6 +158,18 @@ const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9,
   assert.equal(adjustQueries.at(-1).utc_offset, '-08:00');
   near(byId(pacific, '111111').spend, 103);
   console.log('live mode, UTC-8: day boundaries follow the selected offset');
+
+  // A period report keeps one campaign on one row per day: Facebook + Instagram installs and the Meta spend together.
+  const response = await worker.fetch(new Request(`${origin}/api/ua?period=custom&start=2026-11-20&end=2026-11-21&utc_offset=%2B07:00`, { headers: { cookie } }), env);
+  const period = (await response.json()).adjust;
+  const la = period.campaigns.filter(c => c.campaign.includes('(111111)') && c.day === '2026-11-20');
+  assert.equal(la.length, 1);
+  assert.deepEqual([la[0].network, la[0].installs, la[0].ad_revenue], ['Meta', 50, 15]);
+  near(la[0].spend, 10);
+  near(la[0].same_day_roas, 1.5);
+  assert.equal(period.campaigns.find(c => c.campaign.includes('(999999)')).network, 'Google Ads');
+  assert.ok(Math.abs(period.campaigns.reduce((sum, c) => sum + c.spend, 0) - period.spend) < 0.01);
+  console.log('period report: one row per campaign and day across Meta placements');
 }
 
 {

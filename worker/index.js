@@ -46,8 +46,9 @@ async function adjustRows(env,period,specificDate=null,detail=false,startDate,en
     const adKey=`${app}\0${day}`;let ad=appDaily.get(adKey);if(!ad){ad={app,day,installs:0,paid:0,organic:0};appDaily.set(adKey,ad)}
     ad.installs+=i;ad[isPaid?'paid':'organic']+=i;
     if(detail){
-      const key=(single?[day,app,campaign]:[day,app,network,campaign]).join('\0');
-      let cd=campaigns.get(key);if(!cd){cd={day,app,network,campaign,installs:0,spend:0,adjust_spend:0,ad_revenue:0,clicks:0,impressions:0,spend_source:'adjust'};campaigns.set(key,cd)}
+      // Adjust puts a campaign's spend on "Facebook (Ad Spend)" and its installs/revenue on "Facebook/Instagram/... Installs"; grouping by network family keeps one campaign on one row so ROAS is real.
+      const family=geoNetwork(network),key=(single?[day,app,campaign]:[day,app,family,campaign]).join('\0');
+      let cd=campaigns.get(key);if(!cd){cd={day,app,network:single?network:family,campaign,installs:0,spend:0,adjust_spend:0,ad_revenue:0,clicks:0,impressions:0,spend_source:'adjust'};campaigns.set(key,cd)}
       cd.installs+=i;cd.spend+=cost;cd.adjust_spend+=r.spend_source==='meta_hourly'?Number(r.adjust_network_cost||0):cost;cd.ad_revenue+=revenue;cd.clicks+=c;cd.impressions+=im;
       if(r.spend_source==='meta_hourly')cd.spend_source='meta_hourly';
     }
@@ -125,6 +126,7 @@ async function authRoute(request,env,path){
 /* VIONYX_MEDIA */
 // Report responses are the same for every signed-in user, so they are cached at the edge per query.
 // Today's data refreshes every 5 minutes, yesterday's every 15, older days hourly; ?fresh=1 skips the cache.
+const EDGE_CACHE_VERSION='2';// bump when a cached report's shape changes
 const EDGE_CACHED=new Set(['/api/data','/api/ua','/api/ua-today','/api/ua-date','/api/ua-geo','/api/admob/mediation']);
 function edgeTtl(url,off){
   const p=url.searchParams,today=dateInZone(0,off),yesterday=dateInZone(-1,off),period=p.get('period')||'7';
@@ -135,7 +137,7 @@ async function edgeCached(request,env,ctx){
   const url=new URL(request.url),cache=globalThis.caches?.default;
   if(request.method!=='GET'||!cache||!EDGE_CACHED.has(url.pathname)||!await readSession(request,env))return routeRequest(request,env,ctx);
   // Relative periods (today, yesterday, 7/30 days) change meaning at midnight, so the key carries the report day.
-  const params=[...url.searchParams].filter(([k])=>k!=='fresh'&&k!=='_day').concat([['_day',dateInZone(0,parseUtcOffset(url.searchParams.get('utc_offset'),DEFAULT_UTC_OFFSET))]]).sort(([a],[b])=>a<b?-1:a>b?1:0);
+  const params=[...url.searchParams].filter(([k])=>k!=='fresh'&&k!=='_day'&&k!=='_v').concat([['_day',dateInZone(0,parseUtcOffset(url.searchParams.get('utc_offset'),DEFAULT_UTC_OFFSET))],['_v',EDGE_CACHE_VERSION]]).sort(([a],[b])=>a<b?-1:a>b?1:0);
   const key=new Request(`${url.origin}/__edge/v1${url.pathname}?${new URLSearchParams(params)}`);
   if(url.searchParams.get('fresh')!=='1'){
     const hit=await cache.match(key).catch(()=>null);
