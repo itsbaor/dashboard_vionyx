@@ -719,7 +719,7 @@ const metaPanel = (() => {
     const key = libKey(row.id), state = libState.get(row.id) || {};
     const { tile, thumb, label } = tileShell(row.name, libPicked.has(key), row.thumb, kind);
     if (state.error) { badge(thumb, 'error', 'Copy failed'); tile.title = 'Copy failed: ' + state.error + '\nPick it again to retry.'; }
-    else if (state.pushing) { badge(thumb, 'processing', state.waiting ? 'Retrying…' : 'Copying ' + Math.round((state.progress || 0) * 100) + '%'); if (state.reason) tile.title = state.reason; }
+    else if (state.pushing) { badge(thumb, 'processing', state.waiting ? 'Retry in ' + state.waiting + 's' : 'Copying ' + Math.round((state.progress || 0) * 100) + '%'); if (state.reason) tile.title = state.reason; }
     else if (kind === 'video' && row.meta_id) videoBadge(thumb, mediaInfo.get('video:' + row.meta_id), clock(row.duration) || 'Ready');
     else if (kind === 'video') badge(thumb, 'ready', clock(row.duration) || 'Video');
     const detail = document.createElement('small');

@@ -88,33 +88,56 @@ const VionyxLibrary = (() => {
   // Copies one library file into one ad account, step by step, until Meta has all of it.
   // Rate limits, network drops and Meta hiccups are retried from the last confirmed offset, not from zero.
   const sleep = seconds => new Promise(resolve => setTimeout(resolve, seconds * 1000));
+  // When Meta rate-limits one ad account, every copy into that account pauses together (instead of each
+  // retrying on its own and keeping the limit on), and at most two copies run into the same account at once.
+  const cooldown = new Map(), running = new Map();
+  async function countdown(seconds, onWait, reason, throttled) {
+    for (let left = Math.ceil(seconds); left > 0; left--) { onWait(left, reason, throttled); await sleep(1); }
+  }
+  async function pauseFor(account, onWait) {
+    let waited = false;
+    for (;; waited = true) {
+      const hold = cooldown.get(account);
+      if (hold && hold.until > Date.now()) await countdown((hold.until - Date.now()) / 1000, onWait, hold.reason, true);
+      else if ((running.get(account) || 0) >= 2) { onWait(0, '', false); await sleep(1); }
+      else { running.set(account, (running.get(account) || 0) + 1); return waited; }
+    }
+  }
   async function copy(item, account, onProgress = () => {}, onWait = () => {}) {
-    let upload = null, failures = 0;
+    let upload = null, failures = 0, share = 0;
     for (;;) {
-      let data;
+      if (await pauseFor(account, onWait)) onProgress(share);
+      let data, retry = null;
       try {
         const response = await fetch('/api/meta/push', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ account, mediaId: item.id, ...(upload && { upload }) }) });
         data = await response.json().catch(() => ({}));
         if (!response.ok) throw Object.assign(new Error(data.error || 'Copy failed.'), { status: response.status });
       } catch (error) {
         const transient = !error.status || error.status === 429 || error.status >= 500;
-        if (!transient || ++failures > 6) throw error;
-        const wait = error.status === 429 ? 60 * Math.min(failures, 3) : 5 * failures;
-        onWait(wait, error.message);
-        await sleep(wait);
-        continue;
+        if (!transient || ++failures > 8) throw error;
+        if (error.status === 429) {
+          const hold = cooldown.get(account);
+          if (!hold || hold.until < Date.now() + 30000) cooldown.set(account, { until: Date.now() + 60000 * Math.min(failures, 3), reason: error.message });
+          continue;
+        }
+        retry = error.message;
+      } finally {
+        running.set(account, running.get(account) - 1);
       }
+      if (retry) { await countdown(5 * failures, onWait, retry, false); continue; }
       if (data.done) return data;
       upload = data.upload;
-      onProgress(data.size ? data.sent / data.size : 0);
+      share = data.size ? data.sent / data.size : 0;
+      onProgress(share);
       if (data.retry) {
-        if (++failures > 6) throw new Error(data.retry);
-        onWait(5 * failures, data.retry);
-        await sleep(5 * failures);
+        if (++failures > 8) throw new Error(data.retry);
+        await countdown(5 * failures, onWait, data.retry, false);
       } else failures = 0;
     }
   }
-  return { megabytes, clock, probe, upload, post, check, copy };
+  const waitText = (seconds, throttled) => !seconds ? 'Đang chờ lượt…'
+    : throttled ? `Meta giới hạn tốc độ acc này, tự chạy tiếp sau ${seconds}s` : `Mạng/Meta chập chờn, tự thử lại sau ${seconds}s`;
+  return { megabytes, clock, probe, upload, post, check, copy, waitText };
 })();
 
 const mediaLibrary = (() => {
@@ -264,8 +287,8 @@ const mediaLibrary = (() => {
       try {
         line.textContent = `→ ${accountName(account)}: đang copy…`;
         await VionyxLibrary.copy(item, account,
-          share => { line.textContent = `→ ${accountName(account)}: ${Math.round(share * 100)}%`; },
-          seconds => { line.textContent = `→ ${accountName(account)}: Meta tạm chặn, thử lại sau ${seconds}s…`; });
+          share => { line.textContent = `→ ${accountName(account)}: ${share ? Math.round(share * 100) + '%' : 'đang copy…'}`; line.title = ''; },
+          (seconds, reason, throttled) => { line.textContent = `→ ${accountName(account)}: ${VionyxLibrary.waitText(seconds, throttled)}`; line.title = reason || ''; });
         line.textContent = `→ ${accountName(account)} ✓`;
         line.dataset.done = 'true';
         const current = byId(item.id);
@@ -492,11 +515,14 @@ const mediaLibrary = (() => {
       try {
         job.state.textContent = 'Đang copy…';
         await VionyxLibrary.copy(job.item, job.account,
-          share => { job.bar.value = Math.round(share * 100); job.state.textContent = `Đang copy ${Math.round(share * 100)}%`; },
-          (seconds, reason) => { job.state.textContent = `Meta tạm chặn/lỗi, thử lại sau ${seconds}s…`; job.state.title = reason; });
+          share => { job.bar.value = Math.round(share * 100); job.state.textContent = share ? `Đang copy ${Math.round(share * 100)}%` : 'Đang copy…'; job.state.title = ''; delete job.state.dataset.wait; },
+          (seconds, reason, throttled) => { job.state.textContent = VionyxLibrary.waitText(seconds, throttled); job.state.title = reason || ''; job.state.dataset.wait = 'true'; });
         job.bar.value = 100;
         job.state.textContent = 'Xong ✓';
+        job.state.title = '';
+        delete job.state.dataset.wait;
         if (!job.item.accounts.includes(job.account)) job.item.accounts.push(job.account);
+        renderAccounts();
       } catch (error) {
         failed++;
         job.state.textContent = error.message;
