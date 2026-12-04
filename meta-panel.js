@@ -573,7 +573,8 @@ const metaPanel = (() => {
     if (!window.confirm(`Create paused campaign “${input.name}” in ${account.name}?`)) return;
     write(async () => {
       const data = await api('create', {}, { ...input, account: account.id, requestId: crypto.randomUUID() });
-      message('Created paused campaign ' + data.created.campaign + '.');
+      const adCount = data.adCount || data.created.ads?.length || 1;
+      message(`Created paused campaign ${data.created.campaign} with ${adCount} ad${adCount === 1 ? '' : 's'}.`);
       form.reset();
       stage = reached = 0;
       conditionalFields();

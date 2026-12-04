@@ -175,7 +175,7 @@ function metaCampaignSpec(form) {
     throw metaError('Enter a Google Play app details URL.');
   }
   const countries = metaList(form.countries).map(item => item.toUpperCase());
-  const excludedCountries = metaList(form.excludedCountries).map(item => item.toUpperCase());
+  const excludedCountries = metaList(form.excludedCountries === undefined ? ['SG', 'TW'] : form.excludedCountries).map(item => item.toUpperCase());
   if (countries.length > 70 || excludedCountries.length > 70 || [...countries, ...excludedCountries].some(item => !/^[A-Z]{2}$/.test(item))) {
     throw metaError('Enter ISO country codes such as VN, US or GB.');
   }
@@ -427,7 +427,7 @@ async function metaRoute(request, env) {
     const token = session.token;
     if (path === 'upload' && method === 'POST') {
       const declared = Number(request.headers.get('content-length') || 0);
-      if (declared > 50 * 1024 * 1024) throw metaError('Upload is over the 50 MB per-file limit.', 413);
+      if (declared > 52 * 1024 * 1024) throw metaError('Upload is over the 50 MB per-file limit.', 413);
       const data = await request.formData();
       const account = String(data.get('account') || '');
       await metaAccount(token, account);
