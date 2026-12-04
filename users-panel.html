@@ -1,7 +1,9 @@
 <style>
   .content[data-current-view="users"]>.toolbar,
   .content[data-current-view="users"]>.hero .actions,
+  .content[data-current-view="users"]>.hero .hero-fresh,
   .content[data-current-view="users"]>.foot{display:none}
+  #users .meta-card{padding:clamp(12px,2.5vw,22px);margin-bottom:16px;min-width:0}
   .users-create{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:end;margin:6px 0 18px}
   .users-secret{margin:0 0 16px;padding:12px 14px;border:1px solid #b7c4ff;border-radius:12px;background:#f2f4ff;display:flex;flex-wrap:wrap;align-items:center;gap:10px;font-size:14px}
   .users-secret code{font-size:15px;font-weight:700;padding:4px 8px;border-radius:7px;background:#fff;user-select:all}
@@ -14,7 +16,7 @@
 </style>
 <section class="view" id="users">
   <section class="card meta-card">
-    <div class="meta-top"><h2>UA accounts</h2></div>
+    <div class="meta-top"><h2>Danh sách tài khoản</h2></div>
     <p class="meta-note">Mỗi UA đăng nhập dashboard bằng username riêng. Mật khẩu chỉ hiện một lần khi tạo hoặc đặt lại, hãy gửi riêng cho từng người.</p>
     <p id="users-feedback" class="meta-status" role="status"></p>
     <div id="users-secret" class="users-secret" role="status" hidden>
