@@ -36,6 +36,12 @@ const META_SPEND_SCHEMA = [
     PRIMARY KEY (account_id, campaign_id, hour_start)
   )`,
   'CREATE INDEX IF NOT EXISTS meta_spend_hourly_hour ON meta_spend_hourly (hour_start)',
+  'CREATE INDEX IF NOT EXISTS meta_spend_hourly_account_hour ON meta_spend_hourly (account_id, hour_start)',
+  `CREATE TABLE IF NOT EXISTS meta_spend_campaign (
+    account_id TEXT NOT NULL,
+    campaign_id TEXT NOT NULL,
+    PRIMARY KEY (account_id, campaign_id)
+  ) WITHOUT ROWID`,
   `CREATE TABLE IF NOT EXISTS meta_spend_sync (
     account_id TEXT PRIMARY KEY,
     account_name TEXT,
@@ -274,7 +280,11 @@ async function metaSpendSyncWindow(env, account, since, until, rates, coverage =
       (account_id, campaign_id, hour_start, campaign_name, account_tz, currency, spend, spend_usd, impressions, clicks, pulled_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     const remove = db.prepare('DELETE FROM meta_spend_hourly WHERE account_id = ? AND campaign_id = ? AND hour_start = ?');
+    const remember = db.prepare('INSERT OR IGNORE INTO meta_spend_campaign (account_id, campaign_id) VALUES (?, ?)');
     const statements = [];
+    const storedCampaigns = new Set((storedRows || []).map(row => row.campaign_id));
+    const newCampaigns = new Set(rows.map(row => row.campaign_id).filter(id => !storedCampaigns.has(id)));
+    for (const campaignId of newCampaigns) statements.push(remember.bind(account.id, campaignId));
     for (const row of rows) {
       const key = metaSpendRowKey(row);
       const previous = stored.get(key);
@@ -406,7 +416,7 @@ async function metaSpendStored(env, ctx, accounts, startMs, endMs, rates) {
   const { results } = await db.prepare(`SELECT account_id, campaign_id, campaign_name, hour_start, account_tz, currency,
       spend, spend_usd, impressions, clicks FROM meta_spend_hourly WHERE hour_start >= ? AND hour_start < ?`)
     .bind(Math.floor(startMs / 1000), Math.floor(endMs / 1000)).all();
-  const knownIds = await db.prepare('SELECT DISTINCT account_id, campaign_id FROM meta_spend_hourly').all();
+  const knownIds = await db.prepare('SELECT account_id, campaign_id FROM meta_spend_campaign').all();
   const fresh = await metaSpendSyncStates(db);
   const syncedAt = accounts.length ? Math.min(...accounts.map(a => fresh.get(a.id)?.last_sync_at || now)) : now;
   return { rows: results || [], known: knownIds.results || [], warnings, failed, syncedAt };
