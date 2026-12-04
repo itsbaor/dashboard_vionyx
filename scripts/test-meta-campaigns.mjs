@@ -56,6 +56,14 @@ globalThis.fetch = async (resource, options = {}) => {
   if (path === 'me/adaccounts') return success({ data: [{ id: account, name: 'Fixture account', currency: 'VND', account_status: 1 }] });
   if ([account, 'act_999999'].includes(path)) return success({ id: path, currency: 'VND', account_status: 1 });
   if (path === '300001') return success({ id: path });
+  if (path === account + '/advertisable_applications') {
+    assert.equal(url.searchParams.get('fields'), 'id,name,object_store_urls');
+    return success({ data: [
+      { id: '300002', name: 'V004 Video Chat', object_store_urls: { google_play: 'http://play.google.com/store/apps/details?id=com.vionyx.videochat' } },
+      { id: '300003', name: 'iOS only', object_store_urls: { itunes: 'https://apps.apple.com/app/id1' } },
+      { id: '300004', name: 'Broken', object_store_urls: { google_play: 'not a url' } }
+    ] });
+  }
   if (path === account + '/campaigns') return success({ data: [...entities.values()].filter(item => item.objective) });
   if (entities.has(path)) return success(entities.get(path));
   throw new Error('Unexpected fixture path ' + path);
@@ -146,6 +154,37 @@ assert.deepEqual(JSON.parse(payload.targeting), {
   device_platforms: ['mobile'], age_min: 23, age_max: 55, genders: [2]
 });
 assert.equal((await update({ type: 'adset', id: '100003', action: 'edit', ageMin: 40, ageMax: 30 })).status, 400);
+const apps = await call('/api/meta/apps?account=' + account, { cookies });
+assert.equal(apps.status, 200);
+assert.deepEqual((await apps.json()).rows, [{
+  id: '300002', name: 'V004 Video Chat', package: 'com.vionyx.videochat',
+  storeUrl: 'https://play.google.com/store/apps/details?id=com.vionyx.videochat'
+}]);
+assert.equal((await call('/api/meta/apps?account=act_123', { cookies })).status, 400);
+const valueInput = { ...input, goal: 'VALUE', event: 'PURCHASE' };
+const bidAttempts = [
+  [{ ...valueInput, bidStrategy: 'LOWEST_COST_WITH_BID_CAP', bid: '5000' }, 400],
+  [{ ...input, bidStrategy: 'LOWEST_COST_WITH_MIN_ROAS', targetRoas: 1.5 }, 400],
+  [{ ...valueInput, bidStrategy: 'LOWEST_COST_WITH_MIN_ROAS', targetRoas: 0 }, 400],
+  [{ ...valueInput, budgetLevel: 'campaign', bidStrategy: 'LOWEST_COST_WITH_MIN_ROAS', targetRoas: 1.5 }, 400]
+];
+for (const [attempt, status] of bidAttempts) {
+  const before = events.length;
+  assert.equal((await call('/api/meta/create', { cookies, data: { ...attempt, requestId: crypto.randomUUID() } })).status, status);
+  assert.equal(events.length, before);
+}
+const highestValue = await call('/api/meta/create', { cookies, data: { ...valueInput, requestId: crypto.randomUUID() } });
+assert.equal(highestValue.status, 201);
+const highestValueAdset = events.find((item, index) => index >= events.length - 4 && item.path.endsWith('/adsets')).body;
+assert.equal(highestValueAdset.optimization_goal, 'VALUE');
+assert.equal(highestValueAdset.bid_strategy, 'LOWEST_COST_WITHOUT_CAP');
+assert.equal(highestValueAdset.bid_constraints, undefined);
+const valueCbo = await call('/api/meta/create', { cookies, data: { ...valueInput, budgetLevel: 'campaign', requestId: crypto.randomUUID() } });
+assert.equal(valueCbo.status, 201);
+const minRoas = await call('/api/meta/create', { cookies, data: { ...valueInput, bidStrategy: 'LOWEST_COST_WITH_MIN_ROAS', targetRoas: 1.5, requestId: crypto.randomUUID() } });
+assert.equal(minRoas.status, 201);
+const minRoasAdset = events.find((item, index) => index >= events.length - 4 && item.path.endsWith('/adsets')).body;
+assert.deepEqual(JSON.parse(minRoasAdset.bid_constraints), { roas_average_floor: 15000 });
 rejectCreative = true;
 const partial = await call('/api/meta/create', { cookies, data: { ...input, requestId: crypto.randomUUID() } });
 assert.equal(partial.status, 400);

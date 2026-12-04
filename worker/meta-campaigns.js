@@ -170,6 +170,19 @@ async function metaEntity(token, account, id, type) {
   return entity;
 }
 
+const META_PACKAGE = /^[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+$/;
+
+function metaAndroidApp(app) {
+  if (!metaId(app?.id)) return null;
+  let packageName = '';
+  try { packageName = new URL(app.object_store_urls?.google_play || '').searchParams.get('id') || ''; } catch {}
+  if (!META_PACKAGE.test(packageName)) return null;
+  return {
+    id: String(app.id), name: String(app.name || app.id).slice(0, 200), package: packageName,
+    storeUrl: 'https://play.google.com/store/apps/details?id=' + packageName
+  };
+}
+
 function metaCampaignSpec(form) {
   const name = metaText(form.name, 200, 'campaign name');
   const adsetName = metaText(form.adsetName, 200, 'ad set name', true) || name + ' | Ad set';
@@ -180,7 +193,7 @@ function metaCampaignSpec(form) {
   let store;
   try { store = new URL(form.storeUrl); } catch { throw metaError('Enter a valid Google Play URL.'); }
   if (store.origin !== 'https://play.google.com' || store.pathname !== '/store/apps/details'
-    || !/^[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+$/.test(store.searchParams.get('id') || '')) {
+    || !META_PACKAGE.test(store.searchParams.get('id') || '')) {
     throw metaError('Enter a Google Play app details URL.');
   }
   const countries = metaList(form.countries).map(item => item.toUpperCase());
@@ -217,10 +230,11 @@ function metaCampaignSpec(form) {
   const budget = { [form.budgetType]: metaAmount(form.budget, 'budget') };
   const strategy = String(form.bidStrategy);
   if (!['LOWEST_COST_WITHOUT_CAP', 'LOWEST_COST_WITH_BID_CAP', 'LOWEST_COST_WITH_MIN_ROAS'].includes(strategy)) throw metaError('Select a supported bid strategy.');
-  if ((goal === 'VALUE') !== (strategy === 'LOWEST_COST_WITH_MIN_ROAS')) throw metaError('Target ROAS requires the value goal and minimum ROAS strategy together.');
+  if (strategy === 'LOWEST_COST_WITH_MIN_ROAS' && goal !== 'VALUE') throw metaError('Minimum ROAS requires the Target ROAS (value) goal.');
+  if (strategy === 'LOWEST_COST_WITH_BID_CAP' && goal === 'VALUE') throw metaError('Bid cap is not available with the value goal. Use Highest value or Minimum ROAS.');
   if (form.budgetLevel === 'campaign' && strategy !== 'LOWEST_COST_WITHOUT_CAP') throw metaError('Use ad set budget for bid cap or minimum ROAS.');
-  const targetRoas = goal === 'VALUE' ? Number(form.targetRoas) : 0;
-  if (goal === 'VALUE' && (!Number.isFinite(targetRoas) || targetRoas < 0.1 || targetRoas > 100)) throw metaError('Enter a minimum ROAS between 0.1x and 100x.');
+  const targetRoas = strategy === 'LOWEST_COST_WITH_MIN_ROAS' ? Number(form.targetRoas) : 0;
+  if (strategy === 'LOWEST_COST_WITH_MIN_ROAS' && (!Number.isFinite(targetRoas) || targetRoas < 0.1 || targetRoas > 100)) throw metaError('Enter a minimum ROAS between 0.1x and 100x.');
   const promoted = { application_id: appId, object_store_url: store.toString() };
   if (goal === 'OFFSITE_CONVERSIONS' || goal === 'VALUE') {
     if (!META_EVENTS.has(form.event)) throw metaError('Select an app event.');
@@ -496,6 +510,10 @@ async function metaRoute(request, env, user) {
       if (path === 'campaigns') {
         const page = await metaEdge(token, account + '/campaigns', META_FIELDS.campaign, after);
         return json({ ...page, rows: await metaCreators(env, page.rows) });
+      }
+      if (path === 'apps') {
+        const page = await metaEdge(token, account + '/advertisable_applications', 'id,name,object_store_urls', after);
+        return json({ next: page.next, rows: page.rows.map(metaAndroidApp).filter(Boolean) });
       }
       if (path === 'assets') {
         const assetType = url.searchParams.get('type');

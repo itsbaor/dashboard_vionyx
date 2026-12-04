@@ -20,6 +20,7 @@
   .meta-token-guide code{font-size:.94em}
   .meta-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;min-width:0}
   .meta-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .meta-grid label .meta-note{font-weight:400;font-size:13px}
   .meta-grid.meta-account-grid{grid-template-columns:minmax(0,1fr) minmax(0,2fr)}
   .meta-grid label,.meta-field{display:grid;gap:5px;min-width:0;font-size:14px;font-weight:600}
   .meta-field input,.meta-field select,.meta-grid input,.meta-grid select,.meta-grid textarea,#meta-account{width:100%;min-width:0;box-sizing:border-box;max-width:100%;min-height:42px;background:var(--surface,#fff);color:inherit;border:1px solid #94a3b86b;border-radius:9px;padding:9px 10px;font:inherit;font-weight:400}
@@ -171,6 +172,7 @@
             <label>Campaign name<input name="name" required maxlength="180"></label>
             <label>Ad set name<input name="adsetName" maxlength="180" placeholder="Optional"></label>
             <label>Ad name<input name="adName" maxlength="180" placeholder="Optional"></label>
+            <label class="meta-span">App in this ad account<select id="meta-app-pick" aria-describedby="meta-app-note"><option value="">Select an ad account first</option></select><span id="meta-app-note" class="meta-note">Chọn app để tự điền Meta App ID và Google Play URL. Không thấy app thì vẫn nhập tay bên dưới.</span></label>
             <label>Meta App ID<input name="appId" inputmode="numeric" pattern="[0-9]{5,32}" required></label>
             <label>Google Play URL<input name="storeUrl" type="url" required placeholder="https://play.google.com/store/apps/details?id=…"></label>
             <label>Performance goal<select name="goal"><option value="APP_INSTALLS">App installs</option><option value="OFFSITE_CONVERSIONS">In-app events</option><option value="VALUE">Target ROAS (value)</option><option value="LINK_CLICKS">Link clicks</option></select></label>
@@ -183,10 +185,10 @@
             <label>Budget level<select name="budgetLevel"><option value="adset">Ad set (ABO)</option><option value="campaign">Campaign (CBO)</option></select></label>
             <label>Budget type<select name="budgetType"><option value="daily_budget">Daily</option><option value="lifetime_budget">Lifetime</option></select></label>
             <label><span>Budget <span class="meta-currency"></span></span><input name="budget" inputmode="decimal" required></label>
-            <label>Bid strategy<select name="bidStrategy"><option value="LOWEST_COST_WITHOUT_CAP">Highest volume</option><option value="LOWEST_COST_WITH_BID_CAP">Bid cap (ABO)</option><option value="LOWEST_COST_WITH_MIN_ROAS">Minimum ROAS</option></select></label>
+            <label>Bid strategy<select name="bidStrategy"><option value="LOWEST_COST_WITHOUT_CAP">Highest volume</option><option value="LOWEST_COST_WITH_BID_CAP">Bid cap (ABO)</option><option value="LOWEST_COST_WITH_MIN_ROAS">Minimum ROAS (ABO)</option></select></label>
             <label id="meta-bid-field" hidden><span>Bid cap <span class="meta-currency"></span></span><input name="bid" inputmode="decimal"></label>
             <label id="meta-roas-field" hidden>Minimum ROAS (x)<input name="targetRoas" type="number" min="0.1" max="100" step="0.1" inputmode="decimal" placeholder="e.g. 1.5"></label>
-            <p id="meta-roas-note" class="meta-note meta-span" hidden>Minimum ROAS requires the Target ROAS (value) performance goal and an app event such as Purchase.</p>
+            <p id="meta-roas-note" class="meta-note meta-span" hidden>Minimum ROAS needs the Target ROAS (value) performance goal and an app event such as Purchase.</p>
             <label>Start time<input name="start" type="datetime-local"></label>
             <label>End time<input name="end" type="datetime-local"></label>
             <p class="meta-note meta-span">Dates use this browser’s time zone.</p>

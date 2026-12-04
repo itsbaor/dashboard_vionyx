@@ -11,6 +11,7 @@ const metaPanel = (() => {
   let readGeneration = 0, assetGeneration = 0, busy = false;
   let stage = 0, reached = 0;
   let loadedAccount = '';
+  let apps = [];
   const current = () => accounts.find(row => row.id === get('account').value);
   const rootScope = () => trail.at(-1);
   const rowType = () => !rootScope() ? 'campaign' : rootScope().type === 'campaign' ? 'adset' : 'ad';
@@ -99,6 +100,8 @@ const metaPanel = (() => {
       get('account').replaceChildren();
       get('rows').replaceChildren();
       for (const key of ['pageId', 'imageHash', 'thumbnailHash', 'videoId', 'creativeId']) field(key).replaceChildren();
+      apps = [];
+      get('app-pick').replaceChildren(new Option('Select an ad account first', ''));
       closeEditor();
       showStudio(false);
       message('');
@@ -167,7 +170,8 @@ const metaPanel = (() => {
     trail = []; cursors = ['']; next = ''; rows = [];
     closeEditor();
     const account = current();
-    if ((account?.id || '') !== loadedAccount) {
+    const changed = (account?.id || '') !== loadedAccount;
+    if (changed) {
       for (const key of ['pageId', 'imageHash', 'thumbnailHash', 'videoId', 'creativeId']) field(key).replaceChildren();
       loadedAccount = account?.id || '';
     }
@@ -177,7 +181,32 @@ const metaPanel = (() => {
     render();
     syncStudioButtons();
     if (!get('builder-card').hidden && stage === 4) renderReview();
-    if (account) await Promise.all([loadRows(), loadAssets()]);
+    if (account) await Promise.all([loadRows(), loadAssets(), ...(changed ? [loadApps()] : [])]);
+  }
+  async function loadApps() {
+    const account = current()?.id;
+    const pick = get('app-pick');
+    apps = [];
+    if (!account) return pick.replaceChildren(new Option('Select an ad account first', ''));
+    pick.replaceChildren(new Option('Loading apps…', ''));
+    try {
+      const found = await collect('apps', { account });
+      if (current()?.id !== account) return;
+      apps = found;
+      pick.replaceChildren(
+        new Option(found.length ? 'Choose an app (' + found.length + ')' : 'No Android apps found for this ad account', ''),
+        ...found.map(app => new Option(app.name + ' · ' + app.package + ' · ' + app.id, app.id))
+      );
+      if (apps.some(app => app.id === field('appId').value)) pick.value = field('appId').value;
+    } catch (error) {
+      if (current()?.id === account) pick.replaceChildren(new Option('Could not load apps: ' + error.message, ''));
+    }
+  }
+  function pickApp() {
+    const app = apps.find(item => item.id === get('app-pick').value);
+    if (!app) return;
+    field('appId').value = app.id;
+    field('storeUrl').value = app.storeUrl;
   }
   async function loadAssets() {
     const generation = ++assetGeneration;
@@ -357,25 +386,23 @@ const metaPanel = (() => {
     });
   }
   function conditionalFields() {
-    const targetRoas = field('bidStrategy').value === 'LOWEST_COST_WITH_MIN_ROAS';
     const isValueGoal = field('goal').value === 'VALUE';
     get('event-field').hidden = !['OFFSITE_CONVERSIONS', 'VALUE'].includes(field('goal').value);
     field('event').required = !get('event-field').hidden;
-    const campaignBudgetOption = field('budgetLevel').options[1];
-    campaignBudgetOption.disabled = isValueGoal || field('bidStrategy').value === 'LOWEST_COST_WITH_BID_CAP';
-    if (campaignBudgetOption.disabled && campaignBudgetOption.selected) field('budgetLevel').value = 'adset';
-    const bidOption = field('bidStrategy').options[1];
-    bidOption.disabled = field('budgetLevel').value === 'campaign';
-    if (bidOption.disabled && bidOption.selected) field('bidStrategy').selectedIndex = 0;
-    const roasOption = [...field('bidStrategy').options].find(option => option.value === 'LOWEST_COST_WITH_MIN_ROAS');
-    roasOption.disabled = !isValueGoal;
-    if (isValueGoal) field('bidStrategy').value = 'LOWEST_COST_WITH_MIN_ROAS';
-    else if (targetRoas) field('bidStrategy').value = 'LOWEST_COST_WITHOUT_CAP';
-    get('bid-field').hidden = field('bidStrategy').value !== 'LOWEST_COST_WITH_BID_CAP';
+    const strategy = field('bidStrategy');
+    const strategies = Object.fromEntries([...strategy.options].map(option => [option.value, option]));
+    const campaignBudget = field('budgetLevel').value === 'campaign';
+    strategies.LOWEST_COST_WITH_BID_CAP.disabled = campaignBudget || isValueGoal;
+    strategies.LOWEST_COST_WITH_MIN_ROAS.disabled = campaignBudget || !isValueGoal;
+    strategies.LOWEST_COST_WITHOUT_CAP.textContent = isValueGoal ? 'Highest value' : 'Highest volume';
+    if (strategy.selectedOptions[0]?.disabled) strategy.value = 'LOWEST_COST_WITHOUT_CAP';
+    field('budgetLevel').options[1].disabled = strategy.value !== 'LOWEST_COST_WITHOUT_CAP';
+    const minRoas = strategy.value === 'LOWEST_COST_WITH_MIN_ROAS';
+    get('bid-field').hidden = strategy.value !== 'LOWEST_COST_WITH_BID_CAP';
     field('bid').required = !get('bid-field').hidden;
-    get('roas-field').hidden = !isValueGoal;
-    get('roas-note').hidden = !isValueGoal;
-    field('targetRoas').required = isValueGoal;
+    get('roas-field').hidden = !minRoas;
+    get('roas-note').hidden = isValueGoal;
+    field('targetRoas').required = minRoas;
     field('end').required = field('budgetType').value === 'lifetime_budget';
     get('placement-field').hidden = field('placementMode').value !== 'manual';
     const mode = field('media').value;
@@ -420,7 +447,7 @@ const metaPanel = (() => {
       ['Ad account', current()?.name],
       ['Campaign', field('name').value],
       ['Meta App ID', field('appId').value],
-      ['Performance goal', selected('goal') + (['OFFSITE_CONVERSIONS', 'VALUE'].includes(field('goal').value) ? ' · ' + selected('event') : '') + (field('goal').value === 'VALUE' ? ' · minimum ' + field('targetRoas').value + 'x ROAS' : '')],
+      ['Performance goal', selected('goal') + (['OFFSITE_CONVERSIONS', 'VALUE'].includes(field('goal').value) ? ' · ' + selected('event') : '') + (field('bidStrategy').value === 'LOWEST_COST_WITH_MIN_ROAS' ? ' · minimum ' + field('targetRoas').value + 'x ROAS' : '')],
       ['Budget', budget + ' · ' + selected('budgetLevel') + ' · ' + selected('budgetType')],
       ['Bid strategy', selected('bidStrategy')],
       ['Schedule', [field('start').value || 'Starts when eligible', field('end').value].filter(Boolean).join(' → ').replaceAll('T', ' ')],
@@ -501,6 +528,7 @@ const metaPanel = (() => {
   });
   get('account').onchange = setupAccount;
   get('account-search').oninput = renderAccounts;
+  get('app-pick').onchange = pickApp;
   get('search').oninput = () => render();
   get('status-filter').onchange = () => render();
   get('refresh').onclick = () => loadRows();
@@ -556,6 +584,9 @@ const metaPanel = (() => {
   dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
   dialog.addEventListener('close', () => { editing = null; });
   form.onchange = event => {
+    if (event.target.name === 'goal' && event.target.value === 'VALUE' && field('budgetLevel').value === 'adset') {
+      field('bidStrategy').value = 'LOWEST_COST_WITH_MIN_ROAS';
+    }
     conditionalFields();
     if (event.target.name === 'media') loadAssets();
   };
@@ -569,7 +600,8 @@ const metaPanel = (() => {
     try {
       input.budget = minor(input.budget);
       if (input.bidStrategy === 'LOWEST_COST_WITH_BID_CAP') input.bid = minor(input.bid);
-      if (input.goal === 'VALUE') input.targetRoas = Number(input.targetRoas);
+      if (input.bidStrategy === 'LOWEST_COST_WITH_MIN_ROAS') input.targetRoas = Number(input.targetRoas);
+      else delete input.targetRoas;
       input.countries = countries(input.countries);
       input.excludedCountries = countries(input.excludedCountries);
       input.placements = input.placementMode === 'manual' ? data.getAll('placements') : [];
