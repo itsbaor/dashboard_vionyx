@@ -856,52 +856,6 @@ const metaPanel = (() => {
       message(error.message, true, 'create-result');
     }
   }
-  // Reads duration, size and a small JPEG preview in the browser before the upload starts.
-  function probeMedia(file) {
-    return new Promise(resolve => {
-      const url = URL.createObjectURL(file), done = info => { clearTimeout(timer); URL.revokeObjectURL(url); resolve(info); };
-      const timer = setTimeout(() => done({}), 10000);
-      const snapshot = (source, width, height, extra) => {
-        const scale = Math.min(1, 360 / Math.max(width, height, 1));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(width * scale)); canvas.height = Math.max(1, Math.round(height * scale));
-        try {
-          canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
-          canvas.toBlob(blob => done({ ...extra, width, height, thumb: blob }), 'image/jpeg', 0.78);
-        } catch { done({ ...extra, width, height }); }
-      };
-      if (file.type.startsWith('image/')) {
-        const image = new Image();
-        image.onload = () => snapshot(image, image.naturalWidth, image.naturalHeight, {});
-        image.onerror = () => done({});
-        image.src = url;
-        return;
-      }
-      const video = document.createElement('video');
-      video.muted = true; video.preload = 'metadata'; video.playsInline = true;
-      video.onloadedmetadata = () => { video.currentTime = Math.min(1, (video.duration || 2) / 2); };
-      video.onseeked = () => snapshot(video, video.videoWidth, video.videoHeight, { duration: video.duration });
-      video.onerror = () => done({});
-      video.src = url;
-    });
-  }
-  function sendPart(id, part, blob, onProgress) {
-    return new Promise((resolve, reject) => {
-      const request = new XMLHttpRequest();
-      request.open('PUT', `/api/media/upload/part?id=${id}&part=${part}`);
-      request.responseType = 'json';
-      request.upload.onprogress = event => onProgress(event.loaded);
-      request.onload = () => request.status >= 200 && request.status < 300 ? resolve(request.response) : reject(Object.assign(new Error(request.response?.error || 'Upload failed.'), { status: request.status }));
-      request.onerror = () => reject(new Error('Network error while uploading.'));
-      request.send(blob);
-    });
-  }
-  async function mediaPost(path, body) {
-    const response = await fetch('/api/media/' + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || 'Library request failed.');
-    return data;
-  }
   function queueRow(file) {
     const row = document.createElement('div');
     row.className = 'meta-upload-row';
@@ -912,37 +866,15 @@ const metaPanel = (() => {
     get('upload-queue').append(row);
     return { row, bar, state };
   }
-  async function uploadLibrary(file, row) {
-    const probe = await probeMedia(file);
-    const started = await mediaPost('upload/start', { name: file.name, type: file.type, size: file.size, duration: probe.duration, width: probe.width, height: probe.height });
-    if (probe.thumb) fetch('/api/media/thumb?id=' + started.id, { method: 'PUT', headers: { 'content-type': 'image/jpeg' }, body: probe.thumb }).catch(() => {});
-    const parts = [];
-    const began = Date.now();
-    try {
-      for (let part = 1; part <= started.parts; part++) {
-        const offset = (part - 1) * started.part_size, blob = file.slice(offset, Math.min(file.size, offset + started.part_size));
-        for (let attempt = 1; ; attempt++) {
-          try {
-            parts.push(await sendPart(started.id, part, blob, loaded => {
-              const sent = offset + loaded, seconds = (Date.now() - began) / 1000;
-              row.bar.value = Math.floor(sent * 100 / file.size);
-              const left = seconds > 2 && sent ? Math.round((file.size - sent) / (sent / seconds)) : 0;
-              row.state.textContent = `${megabytes(sent)} of ${megabytes(file.size)}` + (left ? ` · ${clock(left)} left` : '');
-            }));
-            break;
-          } catch (error) {
-            if (attempt >= 3 || (error.status && error.status < 500)) throw error;
-            row.state.textContent = 'Retrying part ' + part + '…';
-            await new Promise(resolve => setTimeout(resolve, 2000 * attempt));
-          }
-        }
-      }
-      row.state.textContent = 'Finishing…';
-      return { ...(await mediaPost('upload/complete', { id: started.id, parts })).item, thumb: probe.thumb ? '/api/media/thumb/' + started.id : '' };
-    } catch (error) {
-      mediaPost('upload/abort', { id: started.id }).catch(() => {});
-      throw error;
-    }
+  // Upload itself lives in VionyxLibrary (media-panel.js), shared with the Media library page.
+  function uploadLibrary(file, row) {
+    return VionyxLibrary.upload(file, {
+      progress: (sent, size, left) => {
+        row.bar.value = Math.floor(sent * 100 / size);
+        row.state.textContent = `${megabytes(sent)} of ${megabytes(size)}` + (left ? ` · ${clock(left)} left` : '');
+      },
+      state: (step, part) => { row.state.textContent = step === 'retry' ? 'Retrying part ' + part + '…' : 'Finishing…'; }
+    });
   }
   async function uploadMedia(files) {
     if (!current() || !files.length) return;
@@ -995,6 +927,7 @@ const metaPanel = (() => {
     if (waiting().length) pollTimer = setTimeout(() => pollVideos(), 6000);
   }
   get('media-search').oninput = renderMedia;
+  get('media-manage').onclick = () => document.querySelector('.nav button[data-view="media-library"]').click();
   get('media-source').onclick = event => {
     const source = event.target.closest('button')?.dataset.source;
     if (!source) return;

@@ -39,8 +39,14 @@ const r2 = {
   async get(key, options = {}) {
     const data = objects.get(key);
     if (!data) return null;
-    const slice = options.range ? data.subarray(options.range.offset, options.range.offset + options.range.length) : data;
-    return { body: new Blob([slice]).stream(), arrayBuffer: async () => slice.buffer.slice(slice.byteOffset, slice.byteOffset + slice.length), size: data.length };
+    let range = options.range;
+    if (range instanceof Headers) {
+      const [, from, to] = /^bytes=(\d*)-(\d*)$/.exec(range.get('range'));
+      range = from === '' ? { suffix: Number(to) } : { offset: Number(from), ...(to !== '' && { length: Number(to) - Number(from) + 1 }) };
+    }
+    const start = !range ? 0 : 'suffix' in range ? data.length - range.suffix : range.offset;
+    const slice = range ? data.subarray(start, range.length === undefined ? data.length : start + range.length) : data;
+    return { body: new Blob([slice]).stream(), arrayBuffer: async () => slice.buffer.slice(slice.byteOffset, slice.byteOffset + slice.length), size: data.length, ...(range && { range }) };
   },
   async delete(keys) { for (const key of [].concat(keys)) objects.delete(key); }
 };
@@ -153,6 +159,34 @@ const imagePart = await (await call(`/api/media/upload/part?id=${imageStart.id}&
 assert.equal((await call('/api/media/upload/complete', { cookies: member, data: { id: imageStart.id, parts: [imagePart] } })).status, 200);
 assert.deepEqual(await (await call('/api/meta/push', { cookies: member, data: { account, mediaId: imageStart.id } })).json(), { done: true, kind: 'image', hash: 'abcdef0123456789' });
 
+// The library page: every kind with the accounts each file is on, detail, preview with seeking, download and rename.
+const all = (await (await call('/api/media/list?kind=all', { cookies: member })).json()).rows;
+assert.deepEqual(all.map(row => [row.name, row.kind, row.accounts]), [['banner.png', 'image', [account]], ['Hook 30 min.mp4', 'video', [account]]]);
+const detail = await (await call('/api/media/item?id=' + id, { cookies: admin })).json();
+assert.equal(detail.item.name, 'Hook 30 min.mp4');
+assert.deepEqual(detail.copies.map(copy => [copy.account_id, copy.meta_id]), [[account, '400100']]);
+const partial = await call('/api/media/file/' + id, { cookies: member, headers: { range: 'bytes=' + (video.length - 18) + '-' } });
+assert.equal(partial.status, 206);
+assert.equal(partial.headers.get('content-range'), `bytes ${video.length - 18}-${video.length - 1}/${video.length}`);
+assert.equal(Buffer.from(await partial.arrayBuffer()).toString(), 'TAIL-OF-VIDEO-FILE');
+const head = await call('/api/media/file/' + id, { cookies: member, headers: { range: 'bytes=0-9' } });
+assert.equal(head.headers.get('content-length'), '10');
+assert.ok(Buffer.from(await head.arrayBuffer()).equals(video.subarray(0, 10)));
+const whole = await call('/api/media/file/' + imageStart.id + '?download=1', { cookies: member });
+assert.equal(whole.status, 200);
+assert.equal(whole.headers.get('content-disposition'), "attachment; filename*=UTF-8''banner.png");
+assert.equal(Buffer.from(await whole.arrayBuffer()).toString(), 'png-bytes');
+assert.equal((await call('/api/media/file/' + id)).status, 401);
+assert.equal((await call('/api/media/file/' + crypto.randomUUID(), { cookies: member })).status, 404);
+const adminImage = await (await call('/api/media/upload/start', { cookies: admin, data: { name: 'admin.png', type: 'image/png', size: 3 } })).json();
+assert.equal((await call('/api/media/rename', { cookies: member, data: { id: adminImage.id, name: 'mine now' } })).status, 403);
+assert.equal((await call('/api/media/rename', { cookies: member, data: { id, name: '   ' } })).status, 400);
+assert.deepEqual(await (await call('/api/media/rename', { cookies: member, data: { id, name: '  Hook\u0007 v2.mp4 ' } })).json(), { ok: true, name: 'Hook v2.mp4' });
+assert.equal((await call('/api/media/rename', { cookies: admin, data: { id, name: 'Hook final.mp4' } })).status, 200);
+assert.equal((await (await call('/api/media/item?id=' + id, { cookies: member })).json()).item.name, 'Hook final.mp4');
+assert.equal((await call('/api/media/item?id=' + adminImage.id, { cookies: member })).status, 409);
+assert.equal((await call('/api/media/upload/abort', { cookies: admin, data: { id: adminImage.id } })).status, 200);
+
 // Only the uploader or an admin can delete; deleting removes the file, thumbnail and account links.
 const otherUa = { ...env };
 assert.equal((await call('/api/media/delete', { cookies: admin, data: { id: imageStart.id } })).status, 200);
@@ -162,4 +196,4 @@ assert.equal(objects.has('thumbs/' + id), false);
 assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM media_meta').get().n, 0);
 assert.equal((await call('/api/media/list?kind=video', { cookies: member, })).status, 200);
 assert.equal((await worker.fetch(new Request(origin + '/api/media/list?kind=video', { headers: { cookie: member } }), { ...otherUa, MEDIA: undefined })).status, 503);
-console.log('Media library: chunked R2 upload, thumbnails, list, chunked Meta push, image push, delete passed.');
+console.log('Media library: chunked R2 upload, thumbnails, list, chunked Meta push, image push, library page (all kinds, detail, ranged preview, download, rename), delete passed.');

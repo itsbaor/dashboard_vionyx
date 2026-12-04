@@ -68,9 +68,11 @@ function mediaPublic(row, metaIds = {}) {
     id: row.id, kind: row.kind, name: row.name, type: row.type, size: row.size,
     duration: row.duration || 0, width: row.width || 0, height: row.height || 0,
     thumb: row.has_thumb ? '/api/media/thumb/' + row.id : '', uploaded_by: row.uploaded_by,
-    created_at: row.created_at, meta_id: metaIds[row.id] || ''
+    created_at: row.created_at, meta_id: metaIds[row.id] || '',
+    accounts: String(row.account_ids || '').split(',').filter(Boolean)
   };
 }
+const mediaName = value => String(value || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 200);
 
 async function mediaJson(request, limit = 20000) {
   if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) throw mediaError('Expected a JSON request.', 415);
@@ -100,8 +102,9 @@ async function mediaRoute(request, env, user) {
     await mediaReady(env);
     if (method === 'GET' && path === 'list') {
       const kind = url.searchParams.get('kind');
-      if (!['video', 'image'].includes(kind)) throw mediaError('Choose video or image.');
-      const { results } = await env.DB.prepare("SELECT * FROM media_library WHERE status = 'ready' AND kind = ? ORDER BY created_at DESC LIMIT 1000").bind(kind).all();
+      if (!['video', 'image', 'all'].includes(kind)) throw mediaError('Choose video, image or all.');
+      const { results } = await env.DB.prepare(`SELECT media_library.*, (SELECT group_concat(account_id) FROM media_meta WHERE media_meta.media_id = media_library.id) AS account_ids
+        FROM media_library WHERE status = 'ready' AND (? = 'all' OR kind = ?) ORDER BY created_at DESC LIMIT 2000`).bind(kind, kind).all();
       const account = String(url.searchParams.get('account') || '');
       let metaIds = {};
       if (/^act_\d{5,32}$/.test(account)) {
@@ -109,6 +112,41 @@ async function mediaRoute(request, env, user) {
         metaIds = Object.fromEntries(pushed.results.map(item => [item.media_id, item.meta_id]));
       }
       return json({ rows: results.map(row => mediaPublic(row, metaIds)), part_size: MEDIA_PART });
+    }
+    if (method === 'GET' && path === 'item') {
+      const row = await mediaRow(env, url.searchParams.get('id'));
+      if (row.status !== 'ready') throw mediaError('This file is still uploading.', 409);
+      const { results } = await env.DB.prepare('SELECT account_id, meta_id, created_at FROM media_meta WHERE media_id = ? ORDER BY created_at DESC').bind(row.id).all();
+      return json({ item: mediaPublic({ ...row, account_ids: results.map(item => item.account_id).join(',') }), copies: results });
+    }
+    // Original file for preview (supports Range so videos can seek) or download.
+    if (method === 'GET' && path.startsWith('file/')) {
+      const row = await mediaRow(env, path.slice('file/'.length));
+      if (row.status !== 'ready') throw mediaError('This file is still uploading.', 409);
+      const wanted = request.headers.get('range');
+      const object = await env.MEDIA.get(mediaKey(row.id), wanted ? { range: request.headers } : {});
+      if (!object) throw mediaError('The library file is missing.', 404);
+      const headers = { ...SECURITY_HEADERS, 'content-type': row.type, 'accept-ranges': 'bytes', 'cache-control': 'private, max-age=3600' };
+      if (url.searchParams.get('download') === '1') headers['content-disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(row.name)}`;
+      const range = object.range;
+      if (wanted && range) {
+        const offset = 'suffix' in range ? object.size - range.suffix : range.offset || 0;
+        const length = 'suffix' in range ? range.suffix : range.length ?? object.size - offset;
+        headers['content-range'] = `bytes ${offset}-${offset + length - 1}/${object.size}`;
+        headers['content-length'] = String(length);
+        return new Response(object.body, { status: 206, headers });
+      }
+      headers['content-length'] = String(object.size);
+      return new Response(object.body, { headers });
+    }
+    if (method === 'POST' && path === 'rename') {
+      const input = await mediaJson(request);
+      const row = await mediaRow(env, input.id);
+      if (!mediaOwner(user, row)) throw mediaError('Only the uploader or an admin can rename this file.', 403);
+      const name = mediaName(input.name);
+      if (!name) throw mediaError('Enter a name.');
+      await env.DB.prepare('UPDATE media_library SET name = ? WHERE id = ?').bind(name, row.id).run();
+      return json({ ok: true, name });
     }
     if (method === 'GET' && path.startsWith('thumb/')) {
       const row = await mediaRow(env, path.slice('thumb/'.length));
@@ -123,7 +161,7 @@ async function mediaRoute(request, env, user) {
       const [kind, max] = MEDIA_TYPES[type];
       const size = Number(input.size);
       if (!Number.isSafeInteger(size) || size <= 0 || size > max) throw mediaError(kind === 'video' ? 'Videos can be up to 4 GB.' : 'Images can be up to 30 MB.');
-      const name = String(input.name || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 200) || 'Untitled';
+      const name = mediaName(input.name) || 'Untitled';
       const id = crypto.randomUUID();
       const upload = await env.MEDIA.createMultipartUpload(mediaKey(id), { httpMetadata: { contentType: type }, customMetadata: { name, uploaded_by: user.email } });
       await env.DB.prepare(`INSERT INTO media_library (id, kind, name, type, size, upload_id, status, duration, width, height, uploaded_by, created_at)
