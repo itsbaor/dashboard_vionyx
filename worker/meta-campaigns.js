@@ -484,7 +484,7 @@ async function metaTeamSession(env) {
   const token = env.META_MANAGE_TOKEN || env.META_SPEND_TOKEN;
   if (!token) return null;
   if (metaTeamCache?.token === token && metaTeamCache.until > Date.now()) return metaTeamCache.session;
-  let session = null, ttl = META_TEAM_TTL;
+  let session = null, ttl = META_TEAM_TTL, error = '';
   try {
     const [identity, permissions] = await Promise.all([
       metaGraph(token, 'me', { params: { fields: 'id,name' } }),
@@ -492,11 +492,17 @@ async function metaTeamSession(env) {
     ]);
     if (metaId(identity.id) && permissions.data?.some(item => item.permission === 'ads_management' && item.status === 'granted')) {
       session = { token, id: identity.id, name: identity.name || 'Vionyx team', shared: true };
+    } else error = 'permission';
+  } catch (failure) {
+    if (failure.status === 401) error = 'expired';
+    else {
+      // Meta throttled or unreachable: stay in team mode instead of asking every UA for a personal token.
+      // The real Meta error then shows on the request that hits it.
+      ttl = META_TEAM_RETRY;
+      session = (metaTeamCache?.token === token && metaTeamCache.session) || { token, id: 'team', name: 'Vionyx team', shared: true };
     }
-  } catch (error) {
-    if (error.status !== 401) ttl = META_TEAM_RETRY;
   }
-  metaTeamCache = { token, session, until: Date.now() + ttl };
+  metaTeamCache = { token, session, error, until: Date.now() + ttl };
   return session;
 }
 
@@ -530,7 +536,7 @@ async function metaRoute(request, env, user) {
     }
     if (path === 'disconnect' && method === 'POST') return json({ connected: false }, 200, { 'set-cookie': metaCookie('', 0) });
     const session = team || await readMeta(request, env);
-    if (path === 'session' && method === 'GET') return json({ connected: Boolean(session), shared: Boolean(team), name: session?.name || '' });
+    if (path === 'session' && method === 'GET') return json({ connected: Boolean(session), shared: Boolean(team), name: session?.name || '', team_error: team ? '' : metaTeamCache?.error || '' });
     if (!session) return json({ error: 'Connect your Meta account first.' }, 401);
     const token = session.token;
     if (path === 'upload' && method === 'POST') {

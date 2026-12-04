@@ -93,7 +93,7 @@ assert.deepEqual(await me(ua), { email: 'ducanh', role: 'ua', name: 'Đức Anh'
 assert.equal((await call('/api/users', { cookies: ua })).status, 403);
 assert.equal((await call('/api/meta-activity', { cookies: ua })).status, 403);
 
-assert.deepEqual(await (await call('/api/meta/session', { cookies: ua })).json(), { connected: true, shared: true, name: 'Fixture system user' });
+assert.deepEqual(await (await call('/api/meta/session', { cookies: ua })).json(), { connected: true, shared: true, name: 'Fixture system user', team_error: '' });
 const input = {
   requestId: crypto.randomUUID(), account, name: 'V004 | VN | test', goal: 'APP_INSTALLS', appId: '300002',
   storeUrl: 'https://play.google.com/store/apps/details?id=com.example.install', countries: ['VN'],

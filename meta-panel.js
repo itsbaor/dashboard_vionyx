@@ -168,6 +168,11 @@ const metaPanel = (() => {
       closeEditor();
       showStudio(false);
       message('');
+      if (session.team_error) {
+        message(session.team_error === 'expired'
+          ? 'Token Meta chung của team đã hết hạn hoặc bị thu hồi. Báo admin cập nhật token team; trong lúc chờ có thể dùng token cá nhân bên dưới.'
+          : 'Token Meta chung của team thiếu quyền ads_management. Báo admin cấp lại token team; trong lúc chờ có thể dùng token cá nhân bên dưới.', true);
+      }
     } else message(session.shared ? '' : 'Connected as ' + session.name + '.');
   }
   const connectionTabs = [get('connect-tab'), get('guide-tab')];

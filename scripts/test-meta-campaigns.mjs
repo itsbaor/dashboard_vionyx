@@ -23,7 +23,7 @@ const success = data => Response.json(data);
 const expiredToken = () => Response.json({ error: { code: 190, message: 'Error validating access token.' } }, { status: 400 });
 let rejectCreative = false;
 let identityFailure;
-let teamExpired = false;
+let teamExpired = false, teamThrottled = false;
 
 globalThis.fetch = async (resource, options = {}) => {
   const url = new URL(resource);
@@ -35,6 +35,7 @@ globalThis.fetch = async (resource, options = {}) => {
   assert.equal(options.redirect, 'manual');
   const path = url.pathname.replace(/^\/v\d+\.\d+\//, '');
   if (bearer === teamToken && teamExpired) return expiredToken();
+  if (bearer === teamToken && teamThrottled) return Response.json({ error: { code: 4, message: 'Application request limit reached' } }, { status: 400 });
   if (bearer !== token && path === 'me') return success({ id: '200002', name: 'Fixture system user' });
   if (bearer === readOnlyToken && path === 'me/permissions') return success({ data: [{ permission: 'ads_read', status: 'granted' }] });
   if (options.method === 'POST') {
@@ -211,19 +212,19 @@ rejectCreative = false;
 
 const readOnlyEnv = { ...env, META_SPEND_TOKEN: readOnlyToken };
 assert.deepEqual(await (await call('/api/meta/session', { cookies: dashboardCookie, environment: readOnlyEnv })).json(),
-  { connected: false, shared: false, name: '' });
+  { connected: false, shared: false, name: '', team_error: 'permission' });
 assert.equal((await (await call('/api/meta/session', { cookies, environment: readOnlyEnv })).json()).connected, true);
 
 const spendEnv = { ...env, META_SPEND_TOKEN: teamToken };
 assert.deepEqual(await (await call('/api/meta/session', { cookies: dashboardCookie, environment: spendEnv })).json(),
-  { connected: true, shared: true, name: 'Fixture system user' });
+  { connected: true, shared: true, name: 'Fixture system user', team_error: '' });
 
 const teamEnv = { ...env, META_SPEND_TOKEN: readOnlyToken, META_MANAGE_TOKEN: teamToken };
 bearers.length = 0;
 const teamSession = await call('/api/meta/session', { cookies: dashboardCookie, environment: teamEnv });
 const teamText = await teamSession.text();
 assert.equal(teamText.includes(teamToken), false);
-assert.deepEqual(JSON.parse(teamText), { connected: true, shared: true, name: 'Fixture system user' });
+assert.deepEqual(JSON.parse(teamText), { connected: true, shared: true, name: 'Fixture system user', team_error: '' });
 assert.equal((await call('/api/meta/session', { environment: teamEnv })).status, 401);
 const teamAccounts = await call('/api/meta/accounts', { cookies: dashboardCookie, environment: teamEnv });
 assert.equal(teamAccounts.status, 200);
@@ -270,8 +271,18 @@ const expiredText = await expired.text();
 assert.match(expiredText, /team Meta token is no longer valid/);
 assert.equal(expiredText.includes(teamToken), false);
 assert.equal(expired.headers.get('set-cookie'), null);
-assert.equal((await (await call('/api/meta/session', { cookies: dashboardCookie, environment: teamEnv })).json()).shared, false);
+const expiredSession = await (await call('/api/meta/session', { cookies: dashboardCookie, environment: teamEnv })).json();
+assert.equal(expiredSession.shared, false);
+assert.equal(expiredSession.team_error, 'expired');
 teamExpired = false;
+// Meta throttling the team token's check keeps team mode; nobody is asked for a personal token.
+const realNow = Date.now;
+Date.now = () => realNow() + 3600000;
+teamThrottled = true;
+const throttledSession = await (await call('/api/meta/session', { cookies: dashboardCookie, environment: teamEnv })).json();
+assert.deepEqual([throttledSession.connected, throttledSession.shared, throttledSession.team_error], [true, true, '']);
+teamThrottled = false;
+Date.now = realNow;
 
 const html = await (await call('/')).text();
 assert.match(html, /id="meta-account-search"/);
