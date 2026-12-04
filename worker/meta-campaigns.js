@@ -75,6 +75,26 @@ async function metaGraph(token, path, { params = {}, body } = {}) {
   return payload;
 }
 
+async function metaGraphUpload(token, path, file) {
+  const url = new URL(path, META_GRAPH);
+  const body = new FormData();
+  body.append(file.type.startsWith('video/') ? 'source' : 'filename', new Blob([await file.arrayBuffer()], { type: file.type }), file.name || 'upload');
+  let response;
+  try {
+    response = await fetch(url, { method: 'POST', headers: { authorization: 'Bearer ' + token, accept: 'application/json' }, body, redirect: 'manual', signal: AbortSignal.timeout(60000) });
+  } catch {
+    throw metaError('Could not upload this file to Meta. Check the asset in Ads Manager before retrying.', 502);
+  }
+  if (response.status >= 300 && response.status < 400) throw metaError('Meta returned an unexpected upload redirect.', 502);
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload.error) {
+    const error = payload.error || {};
+    const detail = String(error.error_user_msg || error.message || 'Meta rejected this upload.').replaceAll(token, '[redacted]').slice(0, 450);
+    throw metaError(detail, error.code === 190 ? 401 : response.status === 429 ? 429 : response.status >= 500 ? 502 : 400);
+  }
+  return payload;
+}
+
 async function metaEdge(token, path, fields, after = '') {
   const params = { fields, limit: 100 };
   if (after) params.after = after;
@@ -117,7 +137,7 @@ function metaAmount(value, label) {
   return String(Number(value));
 }
 
-const META_GOALS = new Set(['APP_INSTALLS', 'OFFSITE_CONVERSIONS', 'LINK_CLICKS']);
+const META_GOALS = new Set(['APP_INSTALLS', 'OFFSITE_CONVERSIONS', 'VALUE', 'LINK_CLICKS']);
 const META_EVENTS = new Set(['PURCHASE', 'COMPLETE_REGISTRATION', 'START_TRIAL', 'SUBSCRIBE', 'CONTENT_VIEW', 'AD_IMPRESSION']);
 const META_PLACEMENTS = new Set(['facebook', 'instagram', 'audience_network', 'messenger']);
 const META_CATEGORY = new Set(['CREDIT', 'EMPLOYMENT', 'HOUSING', 'ISSUES_ELECTIONS_POLITICS', 'FINANCIAL_PRODUCTS_SERVICES']);
@@ -155,7 +175,8 @@ function metaCampaignSpec(form) {
     throw metaError('Enter a Google Play app details URL.');
   }
   const countries = metaList(form.countries).map(item => item.toUpperCase());
-  if (!countries.length || countries.length > 70 || countries.some(item => !/^[A-Z]{2}$/.test(item))) {
+  const excludedCountries = metaList(form.excludedCountries).map(item => item.toUpperCase());
+  if (countries.length > 70 || excludedCountries.length > 70 || [...countries, ...excludedCountries].some(item => !/^[A-Z]{2}$/.test(item))) {
     throw metaError('Enter ISO country codes such as VN, US or GB.');
   }
   const min = Number(form.ageMin), max = Number(form.ageMax);
@@ -169,7 +190,9 @@ function metaCampaignSpec(form) {
   const gender = String(form.gender || '');
   if (!['', '1', '2'].includes(gender)) throw metaError('Invalid gender targeting.');
   const targeting = {
-    geo_locations: { countries }, age_min: min, age_max: max, user_os: ['Android'], device_platforms: ['mobile'],
+    geo_locations: countries.length ? { countries } : { country_groups: ['worldwide'] },
+    ...(excludedCountries.length && { excluded_geo_locations: { countries: excludedCountries } }),
+    age_min: min, age_max: max, user_os: ['Android'], device_platforms: ['mobile'],
     ...(gender && { genders: [Number(gender)] }),
     ...(placements.length && { publisher_platforms: placements }),
     ...(form.advantageAudience === true && { targeting_automation: { advantage_audience: 1 } })
@@ -184,15 +207,18 @@ function metaCampaignSpec(form) {
   if (form.budgetType === 'lifetime_budget' && !end) throw metaError('Set an end time for lifetime budget.');
   const budget = { [form.budgetType]: metaAmount(form.budget, 'budget') };
   const strategy = String(form.bidStrategy);
-  if (!['LOWEST_COST_WITHOUT_CAP', 'LOWEST_COST_WITH_BID_CAP'].includes(strategy)) throw metaError('Select a supported bid strategy.');
-  if (form.budgetLevel === 'campaign' && strategy !== 'LOWEST_COST_WITHOUT_CAP') throw metaError('Use ad set budget for bid cap.');
+  if (!['LOWEST_COST_WITHOUT_CAP', 'LOWEST_COST_WITH_BID_CAP', 'LOWEST_COST_WITH_MIN_ROAS'].includes(strategy)) throw metaError('Select a supported bid strategy.');
+  if ((goal === 'VALUE') !== (strategy === 'LOWEST_COST_WITH_MIN_ROAS')) throw metaError('Target ROAS requires the value goal and minimum ROAS strategy together.');
+  if (form.budgetLevel === 'campaign' && strategy !== 'LOWEST_COST_WITHOUT_CAP') throw metaError('Use ad set budget for bid cap or minimum ROAS.');
+  const targetRoas = goal === 'VALUE' ? Number(form.targetRoas) : 0;
+  if (goal === 'VALUE' && (!Number.isFinite(targetRoas) || targetRoas < 0.1 || targetRoas > 100)) throw metaError('Enter a minimum ROAS between 0.1x and 100x.');
   const promoted = { application_id: appId, object_store_url: store.toString() };
-  if (goal === 'OFFSITE_CONVERSIONS') {
+  if (goal === 'OFFSITE_CONVERSIONS' || goal === 'VALUE') {
     if (!META_EVENTS.has(form.event)) throw metaError('Select an app event.');
     promoted.custom_event_type = form.event;
   }
   const campaign = { name, objective: 'OUTCOME_APP_PROMOTION', status: 'PAUSED', special_ad_categories: categories };
-  if (categories.length) campaign.special_ad_category_country = countries;
+  if (categories.length && countries.length) campaign.special_ad_category_country = countries;
   if (form.budgetLevel === 'campaign') Object.assign(campaign, budget, { bid_strategy: strategy });
   else campaign.is_adset_budget_sharing_enabled = false;
   const adset = {
@@ -202,6 +228,7 @@ function metaCampaignSpec(form) {
   };
   if (form.budgetLevel === 'adset') Object.assign(adset, budget, { bid_strategy: strategy });
   if (strategy === 'LOWEST_COST_WITH_BID_CAP') adset.bid_amount = metaAmount(form.bid, 'bid cap');
+  if (strategy === 'LOWEST_COST_WITH_MIN_ROAS') adset.bid_constraints = { roas_average_floor: Math.round(targetRoas * 10000) };
   const beneficiary = metaText(form.beneficiary, 200, 'beneficiary', true);
   const payer = metaText(form.payer, 200, 'payer', true);
   if (beneficiary) adset.dsa_beneficiary = beneficiary;
@@ -214,7 +241,7 @@ function metaCampaignSpec(form) {
     if (viewWindow) adset.attribution_spec.push({ event_type: 'VIEW_THROUGH', window_days: viewWindow });
   }
   const creativeId = metaId(form.creativeId);
-  let creative = null;
+  let creatives = [];
   if (form.media === 'existing' && !creativeId) throw metaError('Select an existing creative.');
   if (form.media !== 'existing') {
     const pageId = metaId(form.pageId);
@@ -224,19 +251,19 @@ function metaCampaignSpec(form) {
     const headline = metaText(form.headline, 250, 'headline');
     const description = metaText(form.description, 250, 'description', true);
     const callToAction = { type: 'INSTALL_MOBILE_APP', value: { link: store.toString() } };
-    const imageHash = String(form.imageHash || '');
-    if (!/^[a-f0-9]{16,64}$/i.test(imageHash)) throw metaError('Select an image or video thumbnail from the Meta asset library.');
     const story = { page_id: pageId, ...(form.instagramId && { instagram_user_id: String(form.instagramId) }) };
     if (form.media === 'video') {
-      const video = metaId(form.videoId);
-      if (!video) throw metaError('Select a video from the Meta asset library.');
-      story.video_data = { video_id: video, image_hash: imageHash, message, title: headline, link_description: description, call_to_action: callToAction };
+      const videos = metaList(form.videoIds).map(metaId);
+      const imageHash = String(form.thumbnailHash || '');
+      if (!videos.length || videos.length > 20 || videos.some(video => !video) || !/^[a-f0-9]{16,64}$/i.test(imageHash)) throw metaError('Select one or more videos and a valid thumbnail image.');
+      creatives = videos.map((video, index) => ({ name: `${adName} | Creative ${index + 1}`, object_story_spec: { ...story, video_data: { video_id: video, image_hash: imageHash, message, title: headline, link_description: description, call_to_action: callToAction } } }));
     } else if (form.media === 'image') {
-      story.link_data = { image_hash: imageHash, link: store.toString(), message, name: headline, description, call_to_action: callToAction };
+      const hashes = metaList(form.imageHashes).filter(hash => /^[a-f0-9]{16,64}$/i.test(hash));
+      if (!hashes.length || hashes.length > 20) throw metaError('Select between 1 and 20 image assets.');
+      creatives = hashes.map((hash, index) => ({ name: `${adName} | Creative ${index + 1}`, object_story_spec: { ...story, link_data: { image_hash: hash, link: store.toString(), message, name: headline, description, call_to_action: callToAction } } }));
     } else throw metaError('Select a creative format.');
-    creative = { name: adName + ' | Creative', object_story_spec: story };
   }
-  return { campaign, adset, adName, creative, creativeId: form.media === 'existing' ? creativeId : '' };
+  return { campaign, adset, adName, creatives, creativeId: form.media === 'existing' ? creativeId : '' };
 }
 
 const metaWrites = new Map();
@@ -256,8 +283,8 @@ async function metaCreate(session, account, input) {
   const token = session.token;
   const created = {};
   try {
-    if (spec.creative) {
-      await metaGraph(token, spec.creative.object_story_spec.page_id, { params: { fields: 'id' } });
+    if (spec.creatives.length) {
+      await metaGraph(token, spec.creatives[0].object_story_spec.page_id, { params: { fields: 'id' } });
     } else {
       const existing = await metaGraph(token, spec.creativeId, { params: { fields: 'id,account_id' } });
       if ('act_' + existing.account_id !== account) throw metaError('Creative belongs to another ad account.', 403);
@@ -268,15 +295,25 @@ async function metaCreate(session, account, input) {
     const adset = await metaGraph(token, account + '/adsets', { body: { ...spec.adset, campaign_id: campaign.id } });
     if (!metaId(adset.id)) throw metaError('Meta did not return an ad set ID.', 502);
     created.adset = adset.id;
-    const creativeId = spec.creativeId || (await metaGraph(token, account + '/adcreatives', { body: spec.creative })).id;
-    if (!metaId(creativeId)) throw metaError('Meta did not return a creative ID.', 502);
-    if (spec.creative) created.creative = creativeId;
-    const ad = await metaGraph(token, account + '/ads', {
-      body: { name: spec.adName, adset_id: adset.id, creative: { creative_id: creativeId }, status: 'ACTIVE' }
-    });
-    if (!metaId(ad.id)) throw metaError('Meta did not return an ad ID.', 502);
-    created.ad = ad.id;
-    return { created, status: 'PAUSED' };
+    const creativeIds = spec.creativeId ? [spec.creativeId] : [];
+    created.creatives = [];
+    created.ads = [];
+    if (!spec.creativeId) {
+      for (const creative of spec.creatives) {
+        const result = await metaGraph(token, account + '/adcreatives', { body: creative });
+        if (!metaId(result.id)) throw metaError('Meta did not return a creative ID.', 502);
+        creativeIds.push(result.id);
+        created.creatives.push(result.id);
+      }
+    }
+    for (let index = 0; index < creativeIds.length; index++) {
+      const ad = await metaGraph(token, account + '/ads', {
+        body: { name: creativeIds.length > 1 ? `${spec.adName} | ${index + 1}` : spec.adName, adset_id: adset.id, creative: { creative_id: creativeIds[index] }, status: 'ACTIVE' }
+      });
+      if (!metaId(ad.id)) throw metaError('Meta did not return an ad ID.', 502);
+      created.ads.push(ad.id);
+    }
+    return { created, status: 'PAUSED', adCount: creativeIds.length };
   } catch (error) {
     return { error: error.message, created, httpStatus: error.status || 502 };
   }
@@ -388,6 +425,26 @@ async function metaRoute(request, env) {
     if (path === 'session' && method === 'GET') return json({ connected: Boolean(session), name: session?.name || '' });
     if (!session) return json({ error: 'Connect your Meta account first.' }, 401);
     const token = session.token;
+    if (path === 'upload' && method === 'POST') {
+      const declared = Number(request.headers.get('content-length') || 0);
+      if (declared > 50 * 1024 * 1024) throw metaError('Upload is over the 50 MB per-file limit.', 413);
+      const data = await request.formData();
+      const account = String(data.get('account') || '');
+      await metaAccount(token, account);
+      const file = data.get('file');
+      if (!(file instanceof File) || !file.size || file.size > 50 * 1024 * 1024) throw metaError('Choose a file up to 50 MB.');
+      const isImage = ['image/jpeg', 'image/png'].includes(file.type);
+      const isVideo = ['video/mp4', 'video/quicktime'].includes(file.type);
+      if (!isImage && !isVideo) throw metaError('Use a JPG or PNG image, or an MP4 or MOV video.');
+      const payload = await metaGraphUpload(token, account + (isImage ? '/adimages' : '/advideos'), file);
+      if (isImage) {
+        const image = Object.values(payload.images || {})[0];
+        if (!image?.hash) throw metaError('Meta did not return the uploaded image hash.', 502);
+        return json({ hash: image.hash }, 201);
+      }
+      if (!metaId(payload.id)) throw metaError('Meta did not return the uploaded video ID.', 502);
+      return json({ id: payload.id }, 201);
+    }
     const after = url.searchParams.get('after') || '';
     if (after.length > 1500) throw metaError('Invalid page cursor.');
     if (path === 'accounts' && method === 'GET') return json(await metaEdge(token, 'me/adaccounts', 'id,name,account_status,currency,timezone_name', after));

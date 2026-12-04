@@ -55,7 +55,7 @@ const metaPanel = (() => {
     return all;
   }
   function optionList(select, items, idKey, nameKey, placeholder) {
-    const previous = select.value;
+    const previous = select.multiple ? [...select.selectedOptions].map(option => option.value) : [select.value];
     select.replaceChildren(new Option(placeholder, ''));
     for (const item of items) {
       if (!item[idKey]) continue;
@@ -66,7 +66,7 @@ const metaPanel = (() => {
       }
       select.add(option);
     }
-    if ([...select.options].some(option => option.value === previous)) select.value = previous;
+    for (const option of select.options) if (previous.includes(option.value)) option.selected = true;
   }
   function button(label, handler) {
     const item = document.createElement('button');
@@ -86,7 +86,7 @@ const metaPanel = (() => {
       accounts = []; rows = []; trail = []; cursors = ['']; next = ''; loadedAccount = '';
       get('account').replaceChildren();
       get('rows').replaceChildren();
-      for (const key of ['pageId', 'imageHash', 'videoId', 'creativeId']) field(key).replaceChildren();
+      for (const key of ['pageId', 'imageHash', 'thumbnailHash', 'videoId', 'creativeId']) field(key).replaceChildren();
       closeEditor();
       showStudio(false);
       message('');
@@ -156,7 +156,7 @@ const metaPanel = (() => {
     closeEditor();
     const account = current();
     if ((account?.id || '') !== loadedAccount) {
-      for (const key of ['pageId', 'imageHash', 'videoId', 'creativeId']) field(key).replaceChildren();
+      for (const key of ['pageId', 'imageHash', 'thumbnailHash', 'videoId', 'creativeId']) field(key).replaceChildren();
       loadedAccount = account?.id || '';
     }
     for (const label of form.querySelectorAll('.meta-currency')) label.textContent = account ? '(' + account.currency + ')' : '';
@@ -174,7 +174,7 @@ const metaPanel = (() => {
     const mode = field('media').value;
     const tasks = mode === 'existing'
       ? [['creativeId', 'assets', 'existing', 'id', 'name', 'Select a creative']]
-      : [['pageId', 'pages', '', 'id', 'name', 'Select a Page'], ['imageHash', 'assets', 'image', 'hash', 'name', 'Select an image']];
+      : [['pageId', 'pages', '', 'id', 'name', 'Select a Page'], [mode === 'video' ? 'thumbnailHash' : 'imageHash', 'assets', 'image', 'hash', 'name', 'Select image assets']];
     if (mode === 'video') tasks.push(['videoId', 'assets', 'video', 'id', 'title', 'Select a video']);
     const results = await Promise.allSettled(tasks.map(task => collect(task[1], { account, type: task[2] })));
     if (generation !== assetGeneration || current()?.id !== account) return;
@@ -183,6 +183,7 @@ const metaPanel = (() => {
       optionList(field(key), result.status === 'fulfilled' ? result.value : [], id, name,
         result.status === 'fulfilled' && !result.value.length ? 'No assets returned' : placeholder);
     });
+    if (mode === 'video') optionList(field('imageHash'), [], 'hash', 'name', 'Images are used as video thumbnails');
     const failure = results.find(item => item.status === 'rejected');
     if (failure) message('Could not load all Meta assets. ' + failure.reason.message, true, 'create-result');
   }
@@ -344,21 +345,37 @@ const metaPanel = (() => {
     });
   }
   function conditionalFields() {
-    get('event-field').hidden = field('goal').value !== 'OFFSITE_CONVERSIONS';
+    const targetRoas = field('bidStrategy').value === 'LOWEST_COST_WITH_MIN_ROAS';
+    const isValueGoal = field('goal').value === 'VALUE';
+    get('event-field').hidden = !['OFFSITE_CONVERSIONS', 'VALUE'].includes(field('goal').value);
+    field('event').required = !get('event-field').hidden;
+    const campaignBudgetOption = field('budgetLevel').options[1];
+    campaignBudgetOption.disabled = isValueGoal || field('bidStrategy').value === 'LOWEST_COST_WITH_BID_CAP';
+    if (campaignBudgetOption.disabled && campaignBudgetOption.selected) field('budgetLevel').value = 'adset';
     const bidOption = field('bidStrategy').options[1];
     bidOption.disabled = field('budgetLevel').value === 'campaign';
     if (bidOption.disabled && bidOption.selected) field('bidStrategy').selectedIndex = 0;
+    const roasOption = [...field('bidStrategy').options].find(option => option.value === 'LOWEST_COST_WITH_MIN_ROAS');
+    roasOption.disabled = !isValueGoal;
+    if (isValueGoal) field('bidStrategy').value = 'LOWEST_COST_WITH_MIN_ROAS';
+    else if (targetRoas) field('bidStrategy').value = 'LOWEST_COST_WITHOUT_CAP';
     get('bid-field').hidden = field('bidStrategy').value !== 'LOWEST_COST_WITH_BID_CAP';
     field('bid').required = !get('bid-field').hidden;
+    get('roas-field').hidden = !isValueGoal;
+    get('roas-note').hidden = !isValueGoal;
+    field('targetRoas').required = isValueGoal;
     field('end').required = field('budgetType').value === 'lifetime_budget';
     get('placement-field').hidden = field('placementMode').value !== 'manual';
     const mode = field('media').value;
     for (const key of ['page', 'ig', 'image', 'headline', 'description', 'copy']) get(key + '-field').hidden = mode === 'existing';
     get('existing-field').hidden = mode !== 'existing';
     get('video-field').hidden = mode !== 'video';
+    get('thumbnail-field').hidden = mode !== 'video';
     for (const key of ['pageId', 'imageHash', 'headline', 'message']) field(key).required = mode !== 'existing';
     field('creativeId').required = mode === 'existing';
     field('videoId').required = mode === 'video';
+    field('thumbnailHash').required = mode === 'video';
+    field('imageHash').required = mode === 'image';
   }
   function syncStudioButtons() {
     get('new').disabled = busy || !current();
@@ -391,14 +408,14 @@ const metaPanel = (() => {
       ['Ad account', current()?.name],
       ['Campaign', field('name').value],
       ['Meta App ID', field('appId').value],
-      ['Performance goal', selected('goal') + (field('goal').value === 'OFFSITE_CONVERSIONS' ? ' · ' + selected('event') : '')],
+      ['Performance goal', selected('goal') + (['OFFSITE_CONVERSIONS', 'VALUE'].includes(field('goal').value) ? ' · ' + selected('event') : '') + (field('goal').value === 'VALUE' ? ' · minimum ' + field('targetRoas').value + 'x ROAS' : '')],
       ['Budget', budget + ' · ' + selected('budgetLevel') + ' · ' + selected('budgetType')],
       ['Bid strategy', selected('bidStrategy')],
       ['Schedule', [field('start').value || 'Starts when eligible', field('end').value].filter(Boolean).join(' → ').replaceAll('T', ' ')],
-      ['Countries', countries(field('countries').value).join(', ')],
+      ['Countries', (countries(field('countries').value).length ? countries(field('countries').value).join(', ') : 'Worldwide') + ' · exclude ' + (countries(field('excludedCountries').value).join(', ') || 'none')],
       ['Audience', `${field('ageMin').value}–${field('ageMax').value} · ${selected('gender')} · ${selected('advantageAudience')}`],
       ['Placements', field('placementMode').value === 'auto' ? 'Automatic' : [...field('placements').selectedOptions].map(option => option.textContent).join(', ')],
-      ['Creative', selected('media') + ' · ' + selected(field('media').value === 'existing' ? 'creativeId' : 'pageId')],
+      ['Creatives / ads', field('media').value === 'existing' ? '1 existing creative' : (field('media').value === 'video' ? field('videoId').selectedOptions.length : field('imageHash').selectedOptions.length) + ' selected asset(s) → matching ads'],
       ['Initial status', 'Paused']
     ];
     review.replaceChildren(...names.map(([name, value]) => {
@@ -443,8 +460,8 @@ const metaPanel = (() => {
         if (end && Date.parse(end) <= Math.max(Date.now(), Date.parse(start) || 0)) throw new Error('End time must be in the future and after the start.');
       }
       if (index === 2) {
-        const selected = countries(field('countries').value);
-        if (!selected.length || selected.length > 70 || selected.some(code => !/^[A-Z]{2}$/.test(code))) throw new Error('Use two-letter country codes such as VN, US, or GB.');
+        const selected = countries(field('countries').value), excluded = countries(field('excludedCountries').value);
+        if (selected.length > 70 || selected.some(code => !/^[A-Z]{2}$/.test(code)) || excluded.length > 70 || excluded.some(code => !/^[A-Z]{2}$/.test(code))) throw new Error('Use two-letter country codes such as VN, US, or GB.');
         if (Number(field('ageMin').value) > Number(field('ageMax').value)) throw new Error('Maximum age must be at least the minimum age.');
         if (field('placementMode').value === 'manual' && !field('placements').selectedOptions.length) throw new Error('Select at least one placement.');
       }
@@ -487,6 +504,39 @@ const metaPanel = (() => {
     };
   });
   get('load-assets').onclick = () => loadAssets();
+  async function uploadAssets(kind, files, statusId = kind + '-upload-list') {
+    const list = get(statusId);
+    list.textContent = 'Uploading ' + files.length + ' file(s) to Meta…';
+    list.dataset.error = 'false';
+    const select = field(kind === 'image' ? 'imageHash' : 'videoId');
+    try {
+      const uploaded = [];
+      for (const file of files) {
+        if (file.size > 50 * 1024 * 1024) throw new Error(file.name + ' is over the 50 MB per-file limit.');
+        const payload = new FormData();
+        payload.append('account', current().id);
+        payload.append('file', file, file.name);
+        const response = await fetch('/api/meta/upload', { method: 'POST', body: payload, cache: 'no-store' });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || 'Meta upload failed.');
+        uploaded.push({ value: kind === 'image' ? result.hash : result.id, label: file.name });
+      }
+      for (const asset of uploaded) {
+        const option = new Option(asset.label + ' · uploaded', asset.value, true, true);
+        select.add(option);
+      }
+      list.textContent = 'Uploaded ' + uploaded.length + ' file(s).';
+      if (kind === 'image' && field('media').value === 'video') {
+        for (const asset of uploaded) field('thumbnailHash').add(new Option(asset.label + ' · uploaded', asset.value));
+      }
+    } catch (error) {
+      list.textContent = error.message;
+      list.dataset.error = 'true';
+    }
+  }
+  get('image-upload').onchange = event => { if (event.target.files.length) uploadAssets('image', [...event.target.files]); event.target.value = ''; };
+  get('video-upload').onchange = event => { if (event.target.files.length) uploadAssets('video', [...event.target.files]); event.target.value = ''; };
+  get('thumbnail-upload').onchange = event => { if (event.target.files.length) uploadAssets('image', [...event.target.files], 'thumbnail-upload-list'); event.target.value = ''; };
   get('next').onclick = () => { if (next) { cursors.push(next); loadRows(); } };
   get('prev').onclick = () => { if (cursors.length > 1) { cursors.pop(); loadRows(); } };
   get('cancel').onclick = closeEditor;
@@ -506,10 +556,15 @@ const metaPanel = (() => {
     try {
       input.budget = minor(input.budget);
       if (input.bidStrategy === 'LOWEST_COST_WITH_BID_CAP') input.bid = minor(input.bid);
+      if (input.goal === 'VALUE') input.targetRoas = Number(input.targetRoas);
       input.countries = countries(input.countries);
+      input.excludedCountries = countries(input.excludedCountries);
       input.placements = input.placementMode === 'manual' ? data.getAll('placements') : [];
       if (input.placementMode === 'manual' && !input.placements.length) throw new Error('Select at least one manual placement.');
       input.categories = data.getAll('categories');
+      input.imageHashes = data.getAll('imageHash');
+      input.videoIds = data.getAll('videoId');
+      input.thumbnailHash = data.get('thumbnailHash') || '';
       input.advantageAudience = input.advantageAudience === 'yes';
       input.start = iso(input.start);
       input.end = iso(input.end);

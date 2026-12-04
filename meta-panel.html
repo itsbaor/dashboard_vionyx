@@ -55,6 +55,7 @@
   .meta-review-fields div{min-width:0;overflow-wrap:anywhere}
   .meta-review-fields dt{font-size:13px;font-weight:700;color:#51617b}
   .meta-review-fields dd{margin:3px 0 0;font-weight:650}
+  .meta-upload-list{display:grid;gap:6px;margin-top:6px;font-size:13px;color:#42526a;overflow-wrap:anywhere}
   .meta-flow-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-top:1px solid #e7ecf4;padding-top:16px;margin-top:18px}
   .meta-flow-footer .meta-status{flex:1 1 220px;margin:0}
   .meta-stage-actions{margin-left:auto}
@@ -170,7 +171,7 @@
             <label>Ad name<input name="adName" maxlength="180" placeholder="Optional"></label>
             <label>Meta App ID<input name="appId" inputmode="numeric" pattern="[0-9]{5,32}" required></label>
             <label>Google Play URL<input name="storeUrl" type="url" required placeholder="https://play.google.com/store/apps/details?id=…"></label>
-            <label>Performance goal<select name="goal"><option value="APP_INSTALLS">App installs</option><option value="OFFSITE_CONVERSIONS">In-app events</option><option value="LINK_CLICKS">Link clicks</option></select></label>
+            <label>Performance goal<select name="goal"><option value="APP_INSTALLS">App installs</option><option value="OFFSITE_CONVERSIONS">In-app events</option><option value="VALUE">Target ROAS (value)</option><option value="LINK_CLICKS">Link clicks</option></select></label>
             <label id="meta-event-field" hidden>App event<select name="event"><option value="PURCHASE">Purchase</option><option value="COMPLETE_REGISTRATION">Complete registration</option><option value="START_TRIAL">Start trial</option><option value="SUBSCRIBE">Subscribe</option><option value="CONTENT_VIEW">Content view</option><option value="AD_IMPRESSION">In-app ad impression</option></select></label>
           </div>
         </fieldset>
@@ -180,8 +181,10 @@
             <label>Budget level<select name="budgetLevel"><option value="adset">Ad set (ABO)</option><option value="campaign">Campaign (CBO)</option></select></label>
             <label>Budget type<select name="budgetType"><option value="daily_budget">Daily</option><option value="lifetime_budget">Lifetime</option></select></label>
             <label><span>Budget <span class="meta-currency"></span></span><input name="budget" inputmode="decimal" required></label>
-            <label>Bid strategy<select name="bidStrategy"><option value="LOWEST_COST_WITHOUT_CAP">Highest volume</option><option value="LOWEST_COST_WITH_BID_CAP">Bid cap (ABO)</option></select></label>
+            <label>Bid strategy<select name="bidStrategy"><option value="LOWEST_COST_WITHOUT_CAP">Highest volume</option><option value="LOWEST_COST_WITH_BID_CAP">Bid cap (ABO)</option><option value="LOWEST_COST_WITH_MIN_ROAS">Minimum ROAS</option></select></label>
             <label id="meta-bid-field" hidden><span>Bid cap <span class="meta-currency"></span></span><input name="bid" inputmode="decimal"></label>
+            <label id="meta-roas-field" hidden>Minimum ROAS (x)<input name="targetRoas" type="number" min="0.1" max="100" step="0.1" inputmode="decimal" placeholder="e.g. 1.5"></label>
+            <p id="meta-roas-note" class="meta-note meta-span" hidden>Minimum ROAS requires the Target ROAS (value) performance goal and an app event such as Purchase.</p>
             <label>Start time<input name="start" type="datetime-local"></label>
             <label>End time<input name="end" type="datetime-local"></label>
             <p class="meta-note meta-span">Dates use this browser’s time zone.</p>
@@ -190,7 +193,9 @@
         <fieldset data-stage="2" hidden>
           <legend tabindex="-1">Audience and placements</legend>
           <div class="meta-grid">
-            <label>Countries (ISO codes)<input name="countries" required placeholder="VN, US, GB"></label>
+            <label>Include countries (ISO codes)<input name="countries" placeholder="Leave blank for worldwide"></label>
+            <label>Exclude countries (ISO codes)<input name="excludedCountries" value="SG, TW" placeholder="SG, TW"></label>
+            <p class="meta-note meta-span">If no countries are entered, targeting is worldwide. Singapore and Taiwan are excluded by default; edit this list as needed.</p>
             <label>Minimum age<input name="ageMin" type="number" value="18" min="18" max="65" required></label>
             <label>Maximum age<input name="ageMax" type="number" value="65" min="18" max="65" required></label>
             <label>Gender<select name="gender"><option value="">All</option><option value="1">Men</option><option value="2">Women</option></select></label>
@@ -202,11 +207,12 @@
         <fieldset data-stage="3" hidden>
           <legend tabindex="-1">Ad and creative</legend>
           <div class="meta-grid">
-            <label>Creative format<select name="media"><option value="image">Single image</option><option value="video">Single video</option><option value="existing">Reuse a Meta creative</option></select></label>
+            <label>Creative format<select name="media"><option value="image">Images</option><option value="video">Videos</option><option value="existing">Reuse a Meta creative</option></select></label>
             <label id="meta-page-field">Facebook Page<select name="pageId"></select></label>
             <label id="meta-ig-field">Instagram user ID (optional)<input name="instagramId" inputmode="numeric"></label>
-            <label id="meta-image-field">Image / video thumbnail<select name="imageHash"></select></label>
-            <label id="meta-video-field" hidden>Video<select name="videoId"></select></label>
+            <label id="meta-image-field">Images (select multiple)<select name="imageHash" multiple size="5"></select><input id="meta-image-upload" type="file" accept="image/*" multiple aria-label="Upload multiple image files"><span id="meta-image-upload-list" class="meta-upload-list" aria-live="polite"></span></label>
+            <label id="meta-video-field" hidden>Videos (select multiple)<select name="videoId" multiple size="5"></select><input id="meta-video-upload" type="file" accept="video/*" multiple aria-label="Upload multiple video files"><span id="meta-video-upload-list" class="meta-upload-list" aria-live="polite"></span></label>
+            <label id="meta-thumbnail-field" hidden>Video thumbnail image<select name="thumbnailHash"></select><input id="meta-thumbnail-upload" type="file" accept="image/*" aria-label="Upload a video thumbnail image"><span id="meta-thumbnail-upload-list" class="meta-upload-list" aria-live="polite"></span></label>
             <label id="meta-existing-field" hidden>Existing creative<select name="creativeId"></select></label>
             <label id="meta-headline-field">Headline<input name="headline" maxlength="250"></label>
             <label id="meta-description-field">Description<input name="description" maxlength="250"></label>
@@ -217,7 +223,7 @@
         <fieldset data-stage="4" hidden>
         <legend tabindex="-1">Review before creating</legend>
         <dl class="meta-review-fields" id="meta-review"></dl>
-        <p class="meta-note" style="margin-top:12px">Creates one campaign, one ad set and one ad on Meta. The campaign starts paused.</p>
+        <p class="meta-note" style="margin-top:12px">Creates one paused campaign and ad set, then one ad for each selected creative. The campaign starts paused.</p>
         <details>
           <summary>Attribution and disclosures</summary>
           <div class="meta-grid">
