@@ -694,7 +694,8 @@ const metaPanel = (() => {
     thumb.append(item);
   }
   function videoBadge(thumb, info, fallback) {
-    if (info) badge(thumb, info.ready ? 'ready' : info.state === 'error' ? 'error' : 'processing', info.ready ? (clock(info.length) || 'Ready') : info.state === 'error' ? 'Error' : 'Processing…');
+    if (info) badge(thumb, info.ready ? 'ready' : info.state === 'error' ? 'error' : 'processing', info.ready ? (clock(info.length) || 'Ready') : info.state === 'error' ? 'Meta failed' : info.state === 'unreadable' ? 'Checking…' : 'Processing…');
+    if (info?.state === 'error') thumb.title = 'Meta could not process this video. Upload the file again or pick another video.';
     else badge(thumb, 'ready', fallback);
   }
   function accountTile(option, kind) {
@@ -712,8 +713,8 @@ const metaPanel = (() => {
   function libraryTile(row, kind) {
     const key = libKey(row.id), state = libState.get(row.id) || {};
     const { tile, thumb, label } = tileShell(row.name, libPicked.has(key), row.thumb, kind);
-    if (state.error) badge(thumb, 'error', 'Copy failed');
-    else if (state.pushing) badge(thumb, 'processing', 'Copying ' + Math.round((state.progress || 0) * 100) + '%');
+    if (state.error) { badge(thumb, 'error', 'Copy failed'); tile.title = 'Copy failed: ' + state.error + '\nPick it again to retry.'; }
+    else if (state.pushing) { badge(thumb, 'processing', state.waiting ? 'Retrying…' : 'Copying ' + Math.round((state.progress || 0) * 100) + '%'); if (state.reason) tile.title = state.reason; }
     else if (kind === 'video' && row.meta_id) videoBadge(thumb, mediaInfo.get('video:' + row.meta_id), clock(row.duration) || 'Ready');
     else if (kind === 'video') badge(thumb, 'ready', clock(row.duration) || 'Video');
     const detail = document.createElement('small');
@@ -816,13 +817,12 @@ const metaPanel = (() => {
     while (pushQueue.length) {
       const { row, kind, account } = pushQueue.shift();
       try {
-        let result = await api('push', {}, { account, mediaId: row.id });
-        while (!result.done) {
+        const show = state => {
           if (current()?.id !== account) throw new Error('Ad account changed.');
-          libState.set(row.id, { pushing: true, progress: result.size ? result.sent / result.size : 0 });
+          libState.set(row.id, { pushing: true, ...state });
           if (mediaKind() === kind && mediaSource === 'library') renderMedia();
-          result = await api('push', {}, { account, mediaId: row.id, upload: result.upload });
-        }
+        };
+        const result = await VionyxLibrary.copy(row, account, progress => show({ progress }), (seconds, reason) => show({ progress: libState.get(row.id)?.progress || 0, waiting: seconds, reason }));
         const metaId = result.id || result.hash;
         if (current()?.id === account) {
           row.meta_id = metaId;
@@ -908,6 +908,7 @@ const metaPanel = (() => {
     const pending = [...jobs];
     await Promise.all(Array.from({ length: Math.min(2, pending.length) }, async () => { while (pending.length) await work(pending.shift()); }));
   }
+  let pollDelay = 10000;
   async function pollVideos(soon = false) {
     clearTimeout(pollTimer);
     const account = current()?.id;
@@ -922,9 +923,13 @@ const metaPanel = (() => {
         const key = 'video:' + video.id, known = mediaInfo.get(key) || {};
         mediaInfo.set(key, { ...known, ready: video.ready, state: video.state, length: video.length || known.length, thumb: video.thumb || known.thumb });
       }
+      pollDelay = 10000;
       if (mediaKind() === 'video') renderMedia();
-    } catch {}
-    if (waiting().length) pollTimer = setTimeout(() => pollVideos(), 6000);
+    } catch (error) {
+      // Meta rate limit: back off instead of hammering the ad account.
+      pollDelay = Math.min(120000, error.status === 429 ? Math.max(60000, pollDelay * 2) : pollDelay * 2);
+    }
+    if (waiting().length) pollTimer = setTimeout(() => pollVideos(), pollDelay);
   }
   get('media-search').oninput = renderMedia;
   get('media-manage').onclick = () => document.querySelector('.nav button[data-view="media-library"]').click();

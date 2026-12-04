@@ -53,7 +53,7 @@ const r2 = {
 
 // ---- fake Meta: chunked video upload in ~16 MB steps, image upload, video existence
 const metaVideos = new Map();
-let session = null;
+let session = null, failNextTransfer = false, throttleReads = false;
 globalThis.fetch = async (resource, options = {}) => {
   const url = new URL(resource);
   assert.equal(url.hostname, 'graph.facebook.com');
@@ -69,6 +69,7 @@ globalThis.fetch = async (resource, options = {}) => {
     }
     assert.equal(body.get('upload_session_id'), session.id);
     if (phase === 'transfer') {
+      if (failNextTransfer && session.data.length) { failNextTransfer = false; return Response.json({ error: { code: 1, message: 'An unknown error occurred' } }, { status: 500 }); }
       const start = Number(body.get('start_offset'));
       const chunk = Buffer.from(await body.get('video_file_chunk').arrayBuffer());
       session.data.push(chunk);
@@ -82,6 +83,7 @@ globalThis.fetch = async (resource, options = {}) => {
   if (path === 'me') return Response.json({ id: '200002', name: 'Fixture system user' });
   if (path === 'me/permissions') return Response.json({ data: [{ permission: 'ads_management', status: 'granted' }] });
   if (path === account) return Response.json({ id: path, currency: 'USD', account_status: 1 });
+  if (throttleReads) return Response.json({ error: { code: 80004, message: 'There have been too many calls to this ad-account.' } }, { status: 400 });
   if (metaVideos.has(path)) return Response.json({ id: path });
   throw new Error('Unexpected fixture path ' + path);
 };
@@ -141,15 +143,25 @@ assert.equal(thumbResponse.headers.get('content-type'), 'image/jpeg');
 assert.equal(Buffer.from(await thumbResponse.arrayBuffer()).toString(), 'fake-jpeg');
 
 // Copy into the ad account through Meta's chunked upload; the bytes Meta receives match the original.
+// A Meta error after some chunks went through hands back the progress, so the browser resumes instead of failing.
+failNextTransfer = true;
 let step = await call('/api/meta/push', { cookies: member, data: { account, mediaId: id } });
 assert.equal(step.status, 200);
 let result = await step.json();
+assert.equal(result.done, false);
+assert.match(result.retry, /unknown error/);
+assert.equal(result.sent, CHUNK);
 while (!result.done) result = await (await call('/api/meta/push', { cookies: member, data: { account, mediaId: id, upload: result.upload } })).json();
 assert.deepEqual(result, { done: true, kind: 'video', id: '400100' });
 assert.ok(metaVideos.get('400100').equals(video));
 assert.equal((await (await call('/api/media/list?kind=video&account=' + account, { cookies: member })).json()).rows[0].meta_id, '400100');
 const before = session;
 assert.deepEqual(await (await call('/api/meta/push', { cookies: member, data: { account, mediaId: id } })).json(), { done: true, kind: 'video', id: '400100' });
+assert.equal(session, before);
+// A throttled check of the existing copy is reported, never treated as "gone" and uploaded a second time.
+throttleReads = true;
+assert.equal((await call('/api/meta/push', { cookies: member, data: { account, mediaId: id } })).status, 429);
+throttleReads = false;
 assert.equal(session, before);
 
 // Images upload in one part and are copied with adimages.

@@ -74,7 +74,8 @@ async function metaGraph(token, path, { params = {}, body } = {}) {
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || payload.error || !Object.keys(payload).length) {
     const error = payload.error || {};
-    const throttled = META_THROTTLE_HINTS[error.code];
+    console.warn('Meta error', JSON.stringify({ path: url.pathname, http: response.status, code: error.code, subcode: error.error_subcode, type: error.type, message: String(error.message || '').replaceAll(token, '[redacted]').slice(0, 300) }));
+    const throttled = META_THROTTLE_HINTS[error.code] || (error.code === 80004 && 'Meta (#80004): ad account đang bị giới hạn số lần gọi API. Đợi vài phút rồi thử lại.');
     if (throttled) throw metaError(throttled, 429);
     const detail = String(error.error_user_msg || error.message || 'Meta rejected this request.')
       .replaceAll(token, '[redacted]').slice(0, 450);
@@ -108,27 +109,43 @@ const metaVideoRow = video => {
   const state = String(video?.status?.video_status || '');
   return { id: String(video?.id || ''), title: video?.title || '', thumb: video?.picture || '', length: Number(video?.length) || 0, state: state || 'unknown', ready: state === 'ready' };
 };
-async function metaVideoStatus(token, ids) {
-  // Graph v26 dropped the ?ids= batch read, so each video is read on its own, 10 at a time.
+// Graph v26 dropped the ?ids= batch read, so each video is read on its own, 5 at a time.
+// A failed read is not a failed video: only Meta's own status 'error' marks a video as failed.
+async function metaVideoStatus(token, ids, fields = 'status,picture,length,thumbnails{uri,is_preferred}') {
   const rows = [];
-  for (let start = 0; start < ids.length; start += 10) {
-    rows.push(...await Promise.all(ids.slice(start, start + 10).map(async id => {
+  for (let start = 0; start < ids.length; start += 5) {
+    rows.push(...await Promise.all(ids.slice(start, start + 5).map(async id => {
       try {
-        const video = await metaGraph(token, id, { params: { fields: 'status,picture,length,thumbnails{uri,is_preferred}' } });
+        const video = await metaGraph(token, id, { params: { fields } });
         return { ...metaVideoRow({ ...video, id }), thumbnails: video?.thumbnails?.data || [] };
       } catch (error) {
-        if (error.status === 401 || error.status === 503) throw error;
-        return { ...metaVideoRow({ id, status: { video_status: 'error' } }), thumbnails: [] };
+        if ([401, 429, 503].includes(error.status)) throw error;
+        return { ...metaVideoRow({ id, status: { video_status: 'unreadable' } }), error: error.message, thumbnails: [] };
       }
     })));
   }
   return rows;
 }
+// Polling many videos: one read of the account's newest videos covers most of them, so Meta's rate limit is not hit.
+async function metaVideoPoll(token, account, ids) {
+  const found = new Map();
+  let after = '';
+  for (let page = 0; page < 2 && found.size < ids.length; page++) {
+    const batch = await metaEdge(token, account + '/advideos', 'id,picture,length,status', after);
+    for (const video of batch.rows) if (ids.includes(String(video.id))) found.set(String(video.id), metaVideoRow(video));
+    if (!batch.next) break;
+    after = batch.next;
+  }
+  const rest = ids.filter(id => !found.has(id)).slice(0, 10);
+  for (const video of await metaVideoStatus(token, rest, 'status,picture,length')) found.set(video.id, (({ thumbnails, ...row }) => row)(video));
+  return ids.filter(id => found.has(id)).map(id => found.get(id));
+}
 // Videos must be processed before an ad can use them; each video's preferred Meta thumbnail is used unless one image was chosen for all.
 async function metaVideoThumbnails(token, spec) {
   const videos = await metaVideoStatus(token, spec.videos);
-  const waiting = videos.filter(video => !video.ready);
-  if (waiting.length) throw metaError(`${waiting.length} video${waiting.length === 1 ? ' is' : 's are'} not ready on Meta (still processing or failed). Try again when ${waiting.length === 1 ? 'it is' : 'they are'} ready.`, 409);
+  const failed = videos.filter(video => video.state === 'error'), waiting = videos.filter(video => !video.ready && video.state !== 'error');
+  if (failed.length) throw metaError(`Meta could not process ${failed.length} video${failed.length === 1 ? '' : 's'} (${failed.map(video => video.id).join(', ')}). Remove ${failed.length === 1 ? 'it' : 'them'} from this ad, or upload the file again.`, 409);
+  if (waiting.length) throw metaError(`${waiting.length} video${waiting.length === 1 ? ' is' : 's are'} still processing on Meta. Try again in a few minutes.`, 409);
   for (const creative of spec.creatives) {
     const data = creative.object_story_spec.video_data;
     if (data.image_hash) continue;
@@ -565,7 +582,7 @@ async function metaRoute(request, env, user) {
       if (path === 'video-status') {
         const ids = [...new Set(String(url.searchParams.get('ids') || '').split(','))].map(metaId).filter(Boolean);
         if (!ids.length || ids.length > 50) throw metaError('Choose between 1 and 50 videos.');
-        return json({ rows: (await metaVideoStatus(token, ids)).map(({ thumbnails, ...video }) => video) });
+        return json({ rows: await metaVideoPoll(token, account, ids) });
       }
       if (path === 'children') {
         const type = url.searchParams.get('type');

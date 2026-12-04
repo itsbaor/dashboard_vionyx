@@ -16,6 +16,7 @@ const readOnlyToken = 'read-only-token-for-local-mock-only-123456789012345';
 const account = 'act_100001';
 const entities = new Map();
 const events = [];
+const videoReads = [];
 const bearers = [];
 const idByEdge = { campaigns: '100002', adsets: '100003', adcreatives: '100004', ads: '100005' };
 const success = data => Response.json(data);
@@ -51,8 +52,16 @@ globalThis.fetch = async (resource, options = {}) => {
     Object.assign(item, body, body.status && { effective_status: body.status });
     return success({ success: true });
   }
+  if (path === account + '/advideos') {
+    videoReads.push('edge');
+    return success({ data: [{ id: '400001', status: { video_status: 'ready' }, picture: 'https://scontent.fbcdn.net/p.jpg', length: 15.2 }, { id: '400003', status: { video_status: 'error' } }] });
+  }
+  if (path === '400004') { videoReads.push(path); return Response.json({ error: { code: 80004, message: 'There have been too many calls to this ad-account.' } }, { status: 400 }); }
+  if (path === '400005') { videoReads.push(path); return Response.json({ error: { code: 100, message: 'Unsupported get request.' } }, { status: 400 }); }
+  if (path === '400003') { videoReads.push(path); return success({ id: path, status: { video_status: 'error' }, thumbnails: { data: [] } }); }
   if (path === '400001' || path === '400002') {
-    assert.match(url.searchParams.get('fields'), /thumbnails/);
+    videoReads.push(path);
+    assert.match(url.searchParams.get('fields'), /status/);
     assert.equal(url.searchParams.has('ids'), false);
     const videos = {
       400001: { id: '400001', status: { video_status: 'ready' }, picture: 'https://scontent.fbcdn.net/p.jpg', length: 15.2, thumbnails: { data: [{ uri: 'https://scontent.fbcdn.net/a.jpg', is_preferred: false }, { uri: 'https://scontent.fbcdn.net/t.jpg', is_preferred: true }] } },
@@ -240,9 +249,18 @@ const videoData = JSON.parse(videoCreative.body.object_story_spec).video_data;
 assert.equal(videoData.video_id, '400001');
 assert.equal(videoData.image_url, 'https://scontent.fbcdn.net/t.jpg');
 assert.equal(videoData.image_hash, undefined);
-const statusResponse = await call('/api/meta/video-status?account=' + account + '&ids=400001,400002', { cookies });
+// Polling reads the account's video list once and only reads leftovers one by one; a failed read is not a failed video.
+videoReads.length = 0;
+const statusResponse = await call('/api/meta/video-status?account=' + account + '&ids=400001,400002,400003,400005', { cookies });
 assert.equal(statusResponse.status, 200);
-assert.deepEqual((await statusResponse.json()).rows.map(row => [row.id, row.ready, row.state, row.thumbnails]), [['400001', true, 'ready', undefined], ['400002', false, 'processing', undefined]]);
+assert.deepEqual((await statusResponse.json()).rows.map(row => [row.id, row.ready, row.state, row.thumbnails]), [['400001', true, 'ready', undefined], ['400002', false, 'processing', undefined], ['400003', false, 'error', undefined], ['400005', false, 'unreadable', undefined]]);
+assert.deepEqual(videoReads, ['edge', '400002', '400005']);
+const throttledStatus = await call('/api/meta/video-status?account=' + account + '&ids=400004', { cookies });
+assert.equal(throttledStatus.status, 429);
+assert.match(await throttledStatus.text(), /80004/);
+const failedVideo = await call('/api/meta/create', { cookies, data: { ...videoInput, videoIds: ['400001', '400003'], requestId: crypto.randomUUID() } });
+assert.equal(failedVideo.status, 409);
+assert.match(await failedVideo.text(), /could not process 1 video \(400003\)/);
 assert.equal((await call('/api/meta/video-status?account=' + account + '&ids=', { cookies })).status, 400);
 
 teamExpired = true;

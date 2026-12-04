@@ -86,15 +86,32 @@ const VionyxLibrary = (() => {
     }
   }
   // Copies one library file into one ad account, step by step, until Meta has all of it.
-  async function copy(item, account, onProgress = () => {}) {
-    let body = { account, mediaId: item.id };
+  // Rate limits, network drops and Meta hiccups are retried from the last confirmed offset, not from zero.
+  const sleep = seconds => new Promise(resolve => setTimeout(resolve, seconds * 1000));
+  async function copy(item, account, onProgress = () => {}, onWait = () => {}) {
+    let upload = null, failures = 0;
     for (;;) {
-      const response = await fetch('/api/meta/push', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || 'Copy failed.');
+      let data;
+      try {
+        const response = await fetch('/api/meta/push', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ account, mediaId: item.id, ...(upload && { upload }) }) });
+        data = await response.json().catch(() => ({}));
+        if (!response.ok) throw Object.assign(new Error(data.error || 'Copy failed.'), { status: response.status });
+      } catch (error) {
+        const transient = !error.status || error.status === 429 || error.status >= 500;
+        if (!transient || ++failures > 6) throw error;
+        const wait = error.status === 429 ? 60 * Math.min(failures, 3) : 5 * failures;
+        onWait(wait, error.message);
+        await sleep(wait);
+        continue;
+      }
       if (data.done) return data;
+      upload = data.upload;
       onProgress(data.size ? data.sent / data.size : 0);
-      body = { account, mediaId: item.id, upload: data.upload };
+      if (data.retry) {
+        if (++failures > 6) throw new Error(data.retry);
+        onWait(5 * failures, data.retry);
+        await sleep(5 * failures);
+      } else failures = 0;
     }
   }
   return { megabytes, clock, probe, upload, post, check, copy };
@@ -390,7 +407,9 @@ const mediaLibrary = (() => {
     const work = async job => {
       try {
         job.state.textContent = 'Đang copy…';
-        await VionyxLibrary.copy(job.item, job.account, share => { job.bar.value = Math.round(share * 100); job.state.textContent = `Đang copy ${Math.round(share * 100)}%`; });
+        await VionyxLibrary.copy(job.item, job.account,
+          share => { job.bar.value = Math.round(share * 100); job.state.textContent = `Đang copy ${Math.round(share * 100)}%`; },
+          (seconds, reason) => { job.state.textContent = `Meta tạm chặn/lỗi, thử lại sau ${seconds}s…`; job.state.title = reason; });
         job.bar.value = 100;
         job.state.textContent = 'Xong ✓';
         if (!job.item.accounts.includes(job.account)) job.item.accounts.push(job.account);

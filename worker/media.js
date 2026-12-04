@@ -240,7 +240,11 @@ async function metaPush(env, token, account, input) {
   const known = await env.DB.prepare('SELECT meta_id FROM media_meta WHERE media_id = ? AND account_id = ?').bind(row.id, account).first();
   if (known && !input.upload) {
     if (row.kind === 'image') return { done: true, kind: 'image', hash: known.meta_id };
-    const alive = await metaGraph(token, known.meta_id, { params: { fields: 'id' } }).catch(() => null);
+    // Only a video Meta says is gone is uploaded again; a throttled or failed check is reported instead.
+    const alive = await metaGraph(token, known.meta_id, { params: { fields: 'id' } }).catch(error => {
+      if (error.status === 400) return null;
+      throw error;
+    });
     if (alive?.id) return { done: true, kind: 'video', id: known.meta_id };
     await env.DB.prepare('DELETE FROM media_meta WHERE media_id = ? AND account_id = ?').bind(row.id, account).run();
   }
@@ -267,13 +271,23 @@ async function metaPush(env, token, account, input) {
     && state.start >= 0 && state.start <= state.end && state.end <= row.size;
   if (!valid) throw metaError('Meta returned an unexpected upload session. Try again.', 502);
   const began = Date.now();
-  while (state.start < state.end && Date.now() - began < 20000) {
-    const object = await env.MEDIA.get(mediaKey(row.id), { range: { offset: state.start, length: state.end - state.start } });
-    if (!object) throw metaError('The library file is missing.', 404);
-    const chunk = new Blob([await object.arrayBuffer()], { type: 'application/octet-stream' });
-    const next = await metaGraphForm(token, account + '/advideos', {
-      upload_phase: 'transfer', upload_session_id: state.session, start_offset: String(state.start)
-    }, ['video_file_chunk', chunk, 'chunk']);
+  let sentNow = 0;
+  // About 20 s of work per call; Meta picks the chunk size. A failure after some progress hands the
+  // progress back instead of an error, so the browser resumes from there instead of starting over.
+  while (state.start < state.end && Date.now() - began < 20000 && sentNow < 60) {
+    let next;
+    try {
+      const object = await env.MEDIA.get(mediaKey(row.id), { range: { offset: state.start, length: state.end - state.start } });
+      if (!object) throw metaError('The library file is missing.', 404);
+      const chunk = new Blob([await object.arrayBuffer()], { type: 'application/octet-stream' });
+      next = await metaGraphForm(token, account + '/advideos', {
+        upload_phase: 'transfer', upload_session_id: state.session, start_offset: String(state.start)
+      }, ['video_file_chunk', chunk, 'chunk']);
+    } catch (error) {
+      if (!sentNow || error.status === 401 || error.status === 404) throw error;
+      return { done: false, upload: state, sent: state.start, size: row.size, retry: error.message };
+    }
+    sentNow++;
     const start = Number(next.start_offset), end = Number(next.end_offset);
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < state.start || end < start || end > row.size) {
       throw metaError('Meta returned an unexpected upload offset. Try again.', 502);
@@ -300,7 +314,8 @@ async function metaGraphForm(token, path, fields, file) {
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || payload.error) {
     const error = payload.error || {};
-    const throttled = META_THROTTLE_HINTS[error.code];
+    console.warn('Meta upload error', JSON.stringify({ path, phase: fields.upload_phase, http: response.status, code: error.code, subcode: error.error_subcode, message: String(error.message || '').replaceAll(token, '[redacted]').slice(0, 300) }));
+    const throttled = META_THROTTLE_HINTS[error.code] || (error.code === 80004 && 'Meta (#80004): ad account đang bị giới hạn số lần gọi API. Đợi vài phút rồi thử lại.');
     if (throttled) throw metaError(throttled, 429);
     const detail = String(error.error_user_msg || error.message || 'Meta rejected this upload.').replaceAll(token, '[redacted]').slice(0, 450);
     throw metaError(detail, error.code === 190 ? 401 : response.status === 429 ? 429 : response.status >= 500 ? 502 : 400);
