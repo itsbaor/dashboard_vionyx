@@ -230,9 +230,54 @@ const mediaLibrary = (() => {
     const name = element('span', 'ml-qname', `${file.name} · ${megabytes(file.size)}`);
     const bar = element('progress'); bar.max = 100; bar.value = 0;
     const state = element('small', '', 'Đang chờ…');
-    row.append(name, bar, state);
+    const copies = element('div', 'ml-qcopies');
+    row.append(name, bar, state, copies);
     get('queue').append(row);
-    return { row, bar, state };
+    return { row, bar, state, copies };
+  }
+  // Ad accounts that receive every new upload right after it lands in the library (remembered on this browser).
+  const AUTO = 'vionyx_media_auto';
+  const autoKey = () => AUTO + ':' + me();
+  const readAuto = () => { try { return (JSON.parse(localStorage.getItem(autoKey())) || []).filter(item => /^act_\d+$/.test(item?.id)); } catch { return []; } };
+  let autoAccounts = [];
+  function renderAuto() {
+    const names = autoAccounts.map(item => item.name || item.id);
+    get('auto-list').textContent = names.length ? names.slice(0, 3).join(', ') + (names.length > 3 ? ` +${names.length - 3}` : '') : 'Không, chỉ lưu vào thư viện';
+    get('auto-list').title = names.join(', ');
+    get('auto-pick').textContent = names.length ? 'Đổi' : 'Chọn ad account';
+    get('auto-clear').hidden = !names.length;
+    get('auto-pick').closest('.ml-auto').dataset.on = String(Boolean(names.length));
+  }
+  function saveAuto(ids) {
+    const known = new Map(autoAccounts.map(entry => [entry.id, entry.name]));
+    autoAccounts = ids.map(id => ({ id, name: accounts?.some(item => item.id === id) ? accountName(id) : known.get(id) || id }));
+    localStorage.setItem(autoKey(), JSON.stringify(autoAccounts));
+    renderAuto();
+  }
+  async function autoCopy(item, ui) {
+    const targets = autoAccounts.map(entry => entry.id);
+    let failed = 0;
+    const accountName = id => autoAccounts.find(entry => entry.id === id)?.name || id;
+    for (const account of targets) {
+      const line = element('small', '', `→ ${accountName(account)}: chờ…`);
+      ui.copies.append(line);
+      try {
+        line.textContent = `→ ${accountName(account)}: đang copy…`;
+        await VionyxLibrary.copy(item, account,
+          share => { line.textContent = `→ ${accountName(account)}: ${Math.round(share * 100)}%`; },
+          seconds => { line.textContent = `→ ${accountName(account)}: Meta tạm chặn, thử lại sau ${seconds}s…`; });
+        line.textContent = `→ ${accountName(account)} ✓`;
+        line.dataset.done = 'true';
+        const current = byId(item.id);
+        if (current && !current.accounts.includes(account)) current.accounts.push(account);
+        render();
+      } catch (error) {
+        failed++;
+        line.textContent = `→ ${accountName(account)}: ${error.message}`;
+        line.dataset.error = 'true';
+      }
+    }
+    return failed;
   }
   async function uploadFiles(files) {
     if (!files.length) return;
@@ -251,10 +296,12 @@ const mediaLibrary = (() => {
         });
         ui.bar.value = 100;
         ui.state.textContent = 'Đã vào thư viện ✓';
-        ui.row.dataset.done = 'true';
         items = [{ ...item, accounts: [] }, ...items.filter(entry => entry.id !== item.id)];
         render();
-        setTimeout(() => ui.row.remove(), 6000);
+        const failed = autoAccounts.length ? await autoCopy(item, ui) : 0;
+        if (autoAccounts.length) ui.state.textContent = failed ? `Đã vào thư viện ✓ · ${failed} acc lỗi: chọn file trong thư viện rồi bấm Copy để thử lại` : `Đã vào thư viện và ${autoAccounts.length} ad account ✓`;
+        ui.row.dataset.done = String(!failed);
+        if (!failed) setTimeout(() => ui.row.remove(), autoAccounts.length ? 15000 : 6000);
       } catch (error) {
         ui.state.textContent = error.message;
         ui.state.dataset.error = 'true';
@@ -370,11 +417,41 @@ const mediaLibrary = (() => {
     if (!shown.length) list.append(element('p', 'ml-sub', accounts ? 'Không có ad account nào khớp.' : 'Đang tải danh sách ad account…'));
   }
   function updateCopySummary() {
+    if (picking) {
+      get('copy-summary').textContent = copyChosen.size ? `File mới sẽ tự copy sang ${copyChosen.size} ad account` : 'Chưa chọn acc nào: file chỉ lưu vào thư viện';
+      get('copy-start').disabled = false;
+      return;
+    }
     const chosenItems = copyIds.map(byId).filter(Boolean);
     get('copy-summary').textContent = `${chosenItems.length} file (${megabytes(chosenItems.reduce((sum, item) => sum + item.size, 0))}) → ${copyChosen.size} ad account`;
     get('copy-start').disabled = !copyChosen.size || copying > 0;
   }
+  let picking = false;
+  function dialogMode(pick) {
+    picking = pick;
+    get('copy-title').textContent = pick ? 'Up xong copy luôn sang ad account' : 'Copy sang ad account';
+    get('copy-start').textContent = pick ? 'Lưu lựa chọn' : 'Bắt đầu copy';
+    get('copy').querySelector('header p').textContent = pick
+      ? 'Mỗi file bạn up vào thư viện sẽ tự copy sang các acc này ngay sau khi up xong. Lựa chọn được nhớ trên trình duyệt này.'
+      : 'Chọn một hoặc nhiều ad account. Acc đã có file sẽ hiện "Đã có", copy lại cũng không tốn thêm.';
+  }
+  async function openPick() {
+    if (copying) return openCopy(copyIds);
+    dialogMode(true);
+    copyIds = [];
+    copyChosen.clear();
+    for (const entry of autoAccounts) copyChosen.add(entry.id);
+    get('copy-progress').replaceChildren(); get('copy-status').textContent = '';
+    get('acc-search').value = '';
+    updateCopySummary();
+    renderAccounts();
+    get('copy').showModal();
+    get('acc-search').focus();
+    try { await loadAccounts(); } catch (error) { get('copy-status').textContent = error.message; get('copy-status').dataset.error = 'true'; }
+    renderAccounts();
+  }
   async function openCopy(ids) {
+    dialogMode(false);
     copyIds = ids;
     if (!copying) { copyChosen.clear(); get('copy-progress').replaceChildren(); get('copy-status').textContent = ''; }
     get('acc-search').value = '';
@@ -386,6 +463,12 @@ const mediaLibrary = (() => {
     renderAccounts();
   }
   async function startCopy() {
+    if (picking) {
+      saveAuto([...copyChosen]);
+      get('copy').close();
+      message(autoAccounts.length ? `File up từ giờ sẽ tự copy sang ${autoAccounts.length} ad account.` : 'Đã tắt tự copy: file chỉ lưu vào thư viện.');
+      return;
+    }
     const chosenItems = copyIds.map(byId).filter(Boolean), targets = [...copyChosen];
     if (!chosenItems.length || !targets.length) return;
     const progress = get('copy-progress');
@@ -488,13 +571,16 @@ const mediaLibrary = (() => {
   get('drawer-close').onclick = closeDetail;
   get('acc-search').oninput = renderAccounts;
   get('copy-start').onclick = startCopy;
+  get('auto-pick').onclick = openPick;
+  get('auto-clear').onclick = () => { saveAuto([]); message('Đã tắt tự copy: file chỉ lưu vào thư viện.'); };
+  renderAuto();
   get('copy-cancel').onclick = () => get('copy').close();
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || !view.classList.contains('active') || get('copy').open) return;
     if (!get('drawer').hidden) closeDetail(); else if (selected.size) { selected.clear(); render(); }
   });
   return {
-    open: () => load(),
+    open: () => { autoAccounts = readAuto(); renderAuto(); return load(); },
     clear: () => {
       items = []; accounts = null; selected.clear(); copyChosen.clear();
       closeDetail();

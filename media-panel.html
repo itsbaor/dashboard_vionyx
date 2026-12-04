@@ -15,6 +15,13 @@
   .ml-queue{display:grid;gap:8px;margin-top:10px}.ml-queue:empty{display:none}
   .ml-qrow{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(90px,1fr) minmax(0,1.1fr);gap:10px;align-items:center;font-size:13px}
   .ml-qname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+  .ml-auto{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px;font-size:13px}
+  .ml-auto-label{color:var(--muted,#8290a5)}
+  .ml-auto-list{font-weight:650;min-width:0;overflow-wrap:anywhere}
+  .ml-auto[data-on="true"] .ml-auto-list{padding:3px 9px;border-radius:999px;background:#e7f6ef;color:#17704f}
+  .ml-auto .btn{min-height:32px!important;padding:4px 11px!important;font-size:12.5px}
+  .ml-qcopies{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 14px;padding-left:2px}.ml-qcopies:empty{display:none}
+  .ml-qcopies small{color:var(--muted,#8290a5)}.ml-qcopies small[data-done="true"]{color:#17704f}
   .ml-qrow progress{width:100%;height:8px;accent-color:#5d75ef}
   .ml-qrow small{color:var(--muted,#8290a5);overflow-wrap:anywhere}
   .ml-qrow[data-done="true"] small{color:#17704f}
@@ -98,6 +105,12 @@
       <small>MP4, MOV tối đa 4 GB · JPG, PNG tối đa 30 MB · chọn nhiều file cùng lúc được</small>
       <input id="media-input" type="file" accept="video/mp4,video/quicktime,image/jpeg,image/png" multiple>
     </label>
+    <div class="ml-auto">
+      <span class="ml-auto-label">Up xong copy luôn sang:</span>
+      <span class="ml-auto-list" id="media-auto-list">Không, chỉ lưu vào thư viện</span>
+      <button class="btn" type="button" id="media-auto-pick">Chọn ad account</button>
+      <button class="btn" type="button" id="media-auto-clear" hidden>Bỏ</button>
+    </div>
     <div class="ml-queue" id="media-queue" aria-live="polite"></div>
   </section>
   <section class="ml-card">
