@@ -45,6 +45,16 @@ const ADJUST_ROWS = [
   { day: '2026-11-20', app: 'V019_drama', network: 'Organic', campaign: 'Organic', installs: '50', network_cost: '0', ad_revenue: '9', clicks: '0', impressions: '0' }
 ];
 
+const ADJUST_GEO_ROWS = [
+  { day: '2026-11-20', app: 'V019_drama', network: 'Facebook Installs', campaign: 'LA camp (111111)', country_code: 'us', country: 'United States', installs: '30', network_cost: '30', ad_revenue: '9', clicks: '0', impressions: '0' },
+  { day: '2026-11-20', app: 'V019_drama', network: 'Facebook Installs', campaign: 'LA camp (111111)', country_code: 'ca', country: 'Canada', installs: '10', network_cost: '10', ad_revenue: '3', clicks: '0', impressions: '0' },
+  { day: '2026-11-20', app: 'V019_drama', network: 'Instagram Installs', campaign: 'LA camp (111111)', country_code: 'us', country: 'United States', installs: '10', network_cost: '10', ad_revenue: '3', clicks: '0', impressions: '0' },
+  { day: '2026-11-20', app: 'V019_drama', network: 'Facebook Installs', campaign: 'VN camp (222222)', country_code: 'vn', country: 'Vietnam', installs: '20', network_cost: '18', ad_revenue: '30', clicks: '0', impressions: '0' },
+  { day: '2026-11-20', app: 'V019_drama', network: 'Facebook (Ad Spend)', campaign: '444444', country_code: 'us', country: 'United States', installs: '0', network_cost: '9', ad_revenue: '0', clicks: '0', impressions: '0' },
+  { day: '2026-11-20', app: 'V019_drama', network: 'Google Ads ACI', campaign: 'Google UAC (999999)', country_code: 'br', country: 'Brazil', installs: '5', network_cost: '5', ad_revenue: '4', clicks: '0', impressions: '0' },
+  { day: '2026-11-20', app: 'V019_drama', network: 'Organic', campaign: 'Organic', country_code: 'zz', country: 'Unknown', installs: '50', network_cost: '0', ad_revenue: '9', clicks: '0', impressions: '0' }
+];
+
 let adjustQueries = [], insightCalls = 0, fxCalls = 0, fxUp = true;
 globalThis.fetch = async resource => {
   const url = new URL(resource);
@@ -54,7 +64,8 @@ globalThis.fetch = async resource => {
   }
   if (url.hostname === 'automate.adjust.com') {
     adjustQueries.push(Object.fromEntries(url.searchParams));
-    return Response.json({ rows: ADJUST_ROWS.map(row => ({ ...row })) });
+    const source = url.searchParams.get('dimensions').includes('country_code') ? ADJUST_GEO_ROWS : ADJUST_ROWS;
+    return Response.json({ rows: source.map(row => ({ ...row })) });
   }
   assert.equal(url.hostname, 'graph.facebook.com');
   const path = url.pathname.replace(/^\/v\d+\.\d+\//, '');
@@ -237,6 +248,43 @@ const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9,
   assert.equal(adjust.spend_alignment.source, 'not_configured');
   near(byId(adjust, '111111').spend, 50);
   console.log('no Meta token: Adjust spend unchanged');
+}
+
+{
+  const worker = await loadWorker();
+  const env = { ...baseEnv };
+  const cookie = await session(worker, env);
+  const get = date => worker.fetch(new Request(`${origin}/api/ua-geo?date=${date}&utc_offset=%2B07:00`, { headers: { cookie } }), env);
+  const response = await get('2026-11-20');
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  const geo = body.geo;
+  assert.equal(adjustQueries.at(-1).dimensions, 'day,app,network,campaign,country_code,country');
+  const find = (campaign, network, code) => geo.rows.find(r => r.campaign.includes(campaign) && r.network === network && r.country_code === code);
+  near(find('111111', 'Facebook Installs', 'US').spend, 6);
+  near(find('111111', 'Facebook Installs', 'CA').spend, 2);
+  near(find('111111', 'Instagram Installs', 'US').spend, 2);
+  assert.equal(find('111111', 'Facebook Installs', 'US').spend_source, 'meta_hourly');
+  assert.equal(find('111111', 'Facebook Installs', 'CA').country, 'Canada');
+  near(find('222222', 'Facebook Installs', 'VN').spend, 20);
+  near(find('999999', 'Google Ads ACI', 'BR').spend, 5);
+  assert.equal(find('999999', 'Google Ads ACI', 'BR').spend_source, 'adjust');
+  const organic = geo.rows.find(r => r.campaign === 'Organic');
+  assert.equal(organic.country_code, '');
+  assert.equal(organic.country, 'Unknown');
+  assert.equal(organic.installs, 50);
+  const metaOnly = geo.rows.find(r => r.campaign.includes('333333'));
+  assert.equal(metaOnly.country_code, '');
+  near(metaOnly.spend, 2);
+  near(geo.rows.reduce((sum, r) => sum + r.spend, 0), 41);
+  near(geo.rows.reduce((sum, r) => sum + r.ad_revenue, 0), 58);
+  assert.equal(geo.spend_alignment.source, 'live');
+  assert.equal((await get('2026-02-30')).status, 400);
+  assert.equal((await get('2999-01-01')).status, 400);
+  assert.equal((await get('nope')).status, 400);
+  const anonymous = await worker.fetch(new Request(`${origin}/api/ua-geo?date=2026-11-20`), env);
+  assert.equal(anonymous.status, 401);
+  console.log('country report: Meta spend split by Adjust cost share per country, totals match');
 }
 
 console.log('Meta spend alignment tests passed');
