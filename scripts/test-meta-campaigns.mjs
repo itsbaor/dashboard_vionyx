@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import vm from 'node:vm';
+
+const text = await readFile(new URL('../dist/server/index.js', import.meta.url), 'utf8');
+const worker = (await import('data:text/javascript;base64,' + Buffer.from(text).toString('base64'))).default;
+const env = {
+  AUTH_SESSION_SECRET: 'fixture-with-no-production-credentials',
+  DASHBOARD_ADMIN_EMAIL: 'admin@example.test', DASHBOARD_ADMIN_PASSWORD: 'fixture-admin',
+  DASHBOARD_MEMBER_EMAIL: 'member@example.test', DASHBOARD_MEMBER_PASSWORD: 'fixture-member'
+};
+const origin = 'https://dashboard.example.test';
+const token = 'test-token-for-local-mock-only-1234567890123456789';
+const account = 'act_100001';
+const entities = new Map();
+const events = [];
+const idByEdge = { campaigns: '100002', adsets: '100003', adcreatives: '100004', ads: '100005' };
+const success = data => Response.json(data);
+let rejectCreative = false;
+let identityFailure;
+
+globalThis.fetch = async (resource, options = {}) => {
+  const url = new URL(resource);
+  assert.equal(url.hostname, 'graph.facebook.com');
+  assert.equal(url.searchParams.has('access_token'), false);
+  assert.equal(options.headers.authorization, 'Bearer ' + token);
+  assert.equal(options.redirect, 'manual');
+  const path = url.pathname.replace(/^\/v\d+\.\d+\//, '');
+  if (options.method === 'POST') {
+    const body = Object.fromEntries(options.body);
+    events.push({ path, body });
+    const edge = path.split('/')[1];
+    if (edge === 'adcreatives' && rejectCreative) return Response.json({ error: { message: 'Fixture rejection' } }, { status: 400 });
+    if (edge) {
+      const id = idByEdge[edge];
+      assert.ok(id, path);
+      entities.set(id, { ...body, id, account_id: '100001', effective_status: body.status });
+      return success({ id });
+    }
+    const item = entities.get(path);
+    Object.assign(item, body, body.status && { effective_status: body.status });
+    return success({ success: true });
+  }
+  if (path === 'me') return identityFailure?.() || success({ id: '200001', name: 'Fixture UA' });
+  if (path === 'me/permissions') return success({ data: [{ permission: 'ads_management', status: 'granted' }] });
+  if (path === 'me/adaccounts') return success({ data: [{ id: account, name: 'Fixture account', currency: 'VND', account_status: 1 }] });
+  if ([account, 'act_999999'].includes(path)) return success({ id: path, currency: 'VND', account_status: 1 });
+  if (path === '300001') return success({ id: path });
+  if (path === account + '/campaigns') return success({ data: [...entities.values()].filter(item => item.objective) });
+  if (entities.has(path)) return success(entities.get(path));
+  throw new Error('Unexpected fixture path ' + path);
+};
+
+async function call(path, { data, cookies, source = origin } = {}) {
+  const headers = new Headers({ origin: source });
+  if (cookies) headers.set('cookie', cookies);
+  if (data) headers.set('content-type', 'application/json');
+  return worker.fetch(new Request(origin + path, {
+    method: data ? 'POST' : 'GET', headers, body: data && JSON.stringify(data)
+  }), env);
+}
+
+const cookie = response => response.headers.get('set-cookie').split(';')[0];
+const login = () => call('/api/auth/login', { data: { email: env.DASHBOARD_MEMBER_EMAIL, password: env.DASHBOARD_MEMBER_PASSWORD } });
+assert.equal((await call('/api/meta/session')).status, 401);
+const signIn = await login();
+assert.equal(signIn.status, 200);
+const dashboardCookie = cookie(signIn);
+identityFailure = () => new Response(null, { status: 302, headers: { location: 'https://other.example.test/' } });
+const redirect = await call('/api/meta/connect', { cookies: dashboardCookie, data: { token } });
+assert.equal(redirect.status, 502);
+assert.match((await redirect.json()).error, /unexpected redirect/);
+identityFailure = () => Response.json({ error: { code: 190, message: 'Invalid OAuth access token.' } }, { status: 400 });
+const invalid = await call('/api/meta/connect', { cookies: dashboardCookie, data: { token } });
+assert.equal(invalid.status, 401);
+assert.match((await invalid.json()).error, /Invalid OAuth access token/);
+identityFailure = undefined;
+const connect = await call('/api/meta/connect', { cookies: dashboardCookie, data: { token } });
+assert.equal(connect.status, 200);
+assert.equal((await connect.text()).includes(token), false);
+const metaCookie = cookie(connect);
+assert.equal(metaCookie.includes(token), false);
+const cookies = dashboardCookie + '; ' + metaCookie;
+assert.equal((await (await call('/api/meta/session', { cookies })).json()).connected, true);
+assert.equal((await (await call('/api/meta/session', { cookies: cookie(await login()) + '; ' + metaCookie })).json()).connected, false);
+const input = {
+  requestId: crypto.randomUUID(), account, name: 'V056 installs fixture', goal: 'APP_INSTALLS', appId: '300002',
+  storeUrl: 'https://play.google.com/store/apps/details?id=com.example.install', countries: ['VN'],
+  ageMin: 18, ageMax: 65, budgetLevel: 'adset', budgetType: 'daily_budget', budget: '100000',
+  bidStrategy: 'LOWEST_COST_WITHOUT_CAP', media: 'image', pageId: '300001', imageHash: '1234567890abcdef',
+  headline: 'Install the app', message: 'Fixture body'
+};
+assert.equal((await call('/api/meta/create', { cookies, source: 'https://other.example.test', data: input })).status, 403);
+assert.equal((await call('/api/meta/create', { cookies, data: { ...input, requestId: crypto.randomUUID(), goal: 'VALUE' } })).status, 400);
+assert.equal(events.length, 0);
+const created = await call('/api/meta/create', { cookies, data: input });
+assert.equal(created.status, 201);
+assert.equal((await created.json()).status, 'PAUSED');
+assert.equal(events[0].body.status, 'PAUSED');
+assert.equal(events[1].body.optimization_goal, 'APP_INSTALLS');
+assert.equal(events[1].body.daily_budget, '100000');
+assert.equal(JSON.parse(events[1].body.targeting).user_os[0], 'Android');
+assert.equal(events.length, 4);
+assert.equal((await call('/api/meta/create', { cookies, data: input })).status, 201);
+assert.equal(events.length, 4);
+
+const update = (data, target = account) => call('/api/meta/update', {
+  cookies, data: { account: target, requestId: crypto.randomUUID(), ...data }
+});
+assert.equal((await update({ type: 'campaign', id: '100002', action: 'status', status: 'ACTIVE', confirm: false })).status, 400);
+assert.equal((await update({ type: 'campaign', id: '100002', action: 'status', status: 'ACTIVE', confirm: true }, 'act_999999')).status, 403);
+for (const status of ['ACTIVE', 'PAUSED']) {
+  const response = await update({ type: 'campaign', id: '100002', action: 'status', status, confirm: true });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).updated.status, status);
+}
+const renamed = await update({ type: 'adset', id: '100003', action: 'edit', name: 'New ad set', budget: '120000' });
+assert.equal(renamed.status, 200);
+assert.equal((await renamed.json()).updated.daily_budget, '120000');
+const adset = entities.get('100003');
+adset.targeting = { geo_locations: { countries: ['VN'], cities: [{ key: '123' }] }, device_platforms: ['mobile'], effective_publisher_platforms: ['facebook'] };
+adset.start_time = new Date(Date.now() + 3600000).toISOString();
+adset.end_time = new Date(Date.now() + 86400000).toISOString();
+adset.bid_strategy = 'LOWEST_COST_WITH_BID_CAP';
+adset.bid_amount = '5000';
+const targetingUpdate = await update({
+  type: 'adset', id: '100003', action: 'edit', countries: ['US'], ageMin: 23, ageMax: 55, gender: '2', bid: '8000',
+  start: new Date(Date.now() + 7200000).toISOString()
+});
+assert.equal(targetingUpdate.status, 200);
+const payload = events.at(-1).body;
+assert.equal(payload.bid_amount, '8000');
+assert.ok(payload.start_time);
+assert.deepEqual(JSON.parse(payload.targeting), {
+  geo_locations: { countries: ['US'], cities: [{ key: '123' }] },
+  device_platforms: ['mobile'], age_min: 23, age_max: 55, genders: [2]
+});
+assert.equal((await update({ type: 'adset', id: '100003', action: 'edit', ageMin: 40, ageMax: 30 })).status, 400);
+rejectCreative = true;
+const partial = await call('/api/meta/create', { cookies, data: { ...input, requestId: crypto.randomUUID() } });
+assert.equal(partial.status, 400);
+assert.deepEqual((await partial.json()).created, { campaign: '100002', adset: '100003' });
+const html = await (await call('/')).text();
+assert.match(html, /data-view="meta-campaigns"/);
+assert.match(html, /Create paused campaign/);
+assert.match(html, /id="meta-editor-dialog"/);
+assert.equal([...html.matchAll(/<fieldset data-stage="/g)].length, 5);
+assert.match(html, /role="tab" aria-selected="false" aria-controls="meta-guide-panel"[^>]*>Hướng dẫn lấy token/);
+assert.match(html, /id="meta-campaigns"[\s\S]*?<\/section>\s*<p class="foot">[^<]*<\/p><\/div>\s*<\/main>/);
+assert.match(html, /\$\('\.content'\)\.dataset\.currentView=view/);
+new vm.Script(html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1]);
+console.log('Meta campaign requests, session isolation, paused creation, editing, delivery toggles and partial failure passed.');

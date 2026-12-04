@@ -1,0 +1,239 @@
+<style>
+  .content[data-current-view="meta-campaigns"]>.toolbar,
+  .content[data-current-view="meta-campaigns"]>.hero .actions,
+  .content[data-current-view="meta-campaigns"]>.foot{display:none}
+  .content>#meta-campaigns{margin-top:16px}
+  #meta-campaigns .meta-card{padding:clamp(12px,2.5vw,22px);margin-bottom:16px;min-width:0}
+  .meta-card h2,.meta-card h3{margin:0 0 12px;overflow-wrap:anywhere}
+  .meta-card p{margin:0 0 14px}
+  .meta-top,.meta-buttons{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+  .meta-top{justify-content:space-between;margin-bottom:12px}
+  .meta-top h2{margin:0;flex:1 1 12rem;min-width:0}
+  .meta-buttons>*{min-width:0;max-width:100%;overflow-wrap:anywhere}
+  .meta-card .btn{height:auto;min-height:38px;max-width:100%;padding:7px 12px;white-space:normal;text-align:center}
+  .meta-connection-tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+  .meta-connection-tabs [aria-selected="true"]{color:#3246c2;background:#eef1ff;border-color:#cbd4ff}
+  .meta-connection-tabs .btn:focus-visible{outline:2px solid #536bed;outline-offset:2px}
+  .meta-token-guide{max-width:72ch;font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+  .meta-token-guide ol{margin:0 0 16px;padding-inline-start:22px}
+  .meta-token-guide li+li{margin-top:8px}
+  .meta-token-guide code{font-size:.94em}
+  .meta-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;min-width:0}
+  .meta-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .meta-grid label,.meta-field{display:grid;gap:5px;min-width:0;font-size:14px;font-weight:600}
+  .meta-field input,.meta-field select,.meta-grid input,.meta-grid select,.meta-grid textarea,#meta-account{width:100%;min-width:0;box-sizing:border-box;max-width:100%;min-height:42px;background:var(--surface,#fff);color:inherit;border:1px solid #94a3b86b;border-radius:9px;padding:9px 10px;font:inherit;font-weight:400}
+  .meta-grid textarea{min-height:75px;resize:vertical}.meta-span{grid-column:1/-1}
+  .meta-card fieldset{border:0;padding:0;margin:0 0 22px;min-width:0}.meta-card legend{padding:0;margin:0 0 10px;font-size:16px;font-weight:750}
+  .meta-card details summary{cursor:pointer;font-weight:700;margin-bottom:12px}.meta-note{font-size:14px;overflow-wrap:anywhere;color:var(--muted,#53627e)}
+  .meta-status{margin:0 0 13px;overflow-wrap:anywhere}.meta-status[data-error="true"]{color:#b42318}
+  .meta-table{max-width:100%;min-width:0}
+  .meta-table table{width:100%;min-width:0;table-layout:fixed;font-size:14px}
+  .meta-table .meta-name{width:35%}
+  .meta-table .meta-actions{width:29%}
+  .meta-table td,.meta-table th{text-align:left;white-space:normal;overflow-wrap:anywhere}
+  .meta-table .btn{padding:5px 9px;font-size:13px}
+  .meta-card [hidden],#meta-workspace [hidden]{display:none!important}
+  .meta-studio-heading{align-items:flex-start;gap:16px}
+  .meta-studio-heading p{margin:5px 0 0}
+  .meta-card .meta-account-strip{padding:14px;border:1px solid #e1e8f2;background:#f6f8fc;border-radius:14px}
+  .meta-filters{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+  .meta-delivery{display:inline-block;padding:4px 8px;border-radius:7px;background:#edf1f6;color:#45556d;font-weight:650;font-size:12px}
+  .meta-delivery[data-state="active"]{background:#e3f5ed;color:#126048}
+  .meta-delivery[data-state="attention"]{background:#fff0d9;color:#8a490d}
+  .meta-scope{border-bottom:1px solid #e7ecf4;padding-bottom:12px}
+  .meta-studio-title{font-size:clamp(20px,3vw,26px);line-height:1.25;color:#18273e}
+  .meta-step-list{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding:0;margin:0 0 20px;list-style:none;gap:6px}
+  .meta-step-list .btn{width:100%;justify-content:flex-start;min-height:48px;text-align:left;font-size:13px}
+  .meta-step-list [aria-current="step"]{border-color:#aebcf9;background:#edf1ff;color:#3046aa}
+  .meta-step-list [data-complete="true"]:not([aria-current]){background:#f4f8f7;color:#245849}
+  #meta-builder-card{border-top:3px solid #6175ea}
+  #meta-create fieldset{margin-bottom:18px}
+  #meta-create legend{font-size:19px;margin-bottom:12px}
+  #meta-create details{padding:13px;border:1px solid #e1e8f2;border-radius:12px}
+  .meta-editor-details,.meta-review-fields{margin:0;padding:14px;background:#f6f8fc;border-radius:12px}
+  .meta-review-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 18px}
+  .meta-review-fields div{min-width:0;overflow-wrap:anywhere}
+  .meta-review-fields dt{font-size:13px;font-weight:700;color:#51617b}
+  .meta-review-fields dd{margin:3px 0 0;font-weight:650}
+  .meta-flow-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-top:1px solid #e7ecf4;padding-top:16px;margin-top:18px}
+  .meta-flow-footer .meta-status{flex:1 1 220px;margin:0}
+  .meta-stage-actions{margin-left:auto}
+  #meta-editor-dialog{width:min(740px,calc(100% - 24px));max-height:min(88dvh,800px);margin:auto;padding:0;border:1px solid #dbe3f1;border-radius:18px;background:white;color:#1c2c44;box-shadow:0 25px 90px #0c183d55;overflow:auto}
+  #meta-editor-dialog::backdrop{background:#101a34a8}
+  #meta-editor-dialog .meta-card{margin:0;border:0;border-radius:0;box-shadow:none}
+  .meta-editor-details{margin-bottom:16px}
+  #meta-editor .meta-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  @media (max-width:1180px){
+    .meta-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  }
+  @media (max-width:820px){
+    .meta-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+    .meta-table table,.meta-table tbody{display:block}
+    .meta-table tbody{display:grid;gap:10px}
+    .meta-table tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border:1px solid var(--line,#e1e7f0);border-radius:10px;padding:11px;gap:9px 12px}
+    .meta-table td{min-width:0;padding:0;border:0}
+    .meta-table td:first-child,.meta-table td:last-child{grid-column:1/-1}
+    .meta-table td[data-label]::before{content:attr(data-label);display:block;margin-bottom:2px;color:#53627e;font-size:12px;font-weight:700}
+    .meta-table td:last-child .meta-buttons{padding-top:8px;border-top:1px solid var(--line,#e1e7f0)}
+    .meta-table .btn,.meta-card .btn{min-height:44px}
+  }
+  @media (max-width:560px){
+    .meta-grid,#meta-editor .meta-grid,.meta-review-fields{grid-template-columns:minmax(0,1fr);gap:11px}
+    .meta-field input,.meta-field select,.meta-grid input,.meta-grid select,.meta-grid textarea,#meta-account{font-size:16px;min-height:44px}
+    .meta-status{flex-basis:100%;margin-bottom:0}
+    .meta-step-list{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+    .meta-step-list .btn{min-height:44px}
+    .meta-stage-actions{margin-left:0}
+  }
+</style>
+<section class="view" id="meta-campaigns">
+  <section class="card meta-card">
+    <div class="meta-top"><h2>Meta connection</h2><button class="btn" type="button" id="meta-disconnect" hidden>Disconnect</button></div>
+    <p id="meta-feedback" class="meta-status" role="status"></p>
+    <div id="meta-entry">
+      <div class="meta-connection-tabs" id="meta-connection-tabs" role="tablist" aria-label="Kết nối tài khoản Meta">
+        <button id="meta-connect-tab" class="btn" type="button" role="tab" aria-selected="true" aria-controls="meta-connect-panel">Kết nối Meta</button>
+        <button id="meta-guide-tab" class="btn" type="button" role="tab" aria-selected="false" aria-controls="meta-guide-panel" tabindex="-1">Hướng dẫn lấy token</button>
+      </div>
+      <div id="meta-connect-panel" role="tabpanel" aria-labelledby="meta-connect-tab">
+        <form id="meta-connect">
+          <p class="meta-note">Mỗi UA dùng token của tài khoản Meta có quyền quản lý tài khoản quảng cáo và Page được giao.</p>
+          <label class="meta-field">Meta user access token<input type="password" id="meta-token" required autocomplete="off" spellcheck="false" maxlength="1700"></label>
+          <div class="meta-buttons" style="margin-top:12px"><button class="btn primary" type="submit">Connect Meta</button></div>
+        </form>
+      </div>
+      <div id="meta-guide-panel" class="meta-token-guide" role="tabpanel" aria-labelledby="meta-guide-tab" tabindex="0" lang="vi" hidden>
+        <ol>
+          <li>Mở <a href="https://developers.facebook.com/tools/explorer/" target="_blank" rel="noopener noreferrer">Meta Graph API Explorer</a> và đăng nhập bằng tài khoản Facebook dùng để quản lý quảng cáo.</li>
+          <li>Ở mục <strong>Meta App</strong>, chọn app mà quản trị viên đã cấp quyền cho bạn. Trong <strong>User or Page</strong>, chọn <strong>User Token</strong>.</li>
+          <li>Trong <strong>Permissions</strong>, thêm <code>ads_management</code> để quản lý camp. Thêm <code>pages_show_list</code> nếu cần chọn Page khi tạo quảng cáo.</li>
+          <li>Bấm <strong>Generate Access Token</strong> và cấp quyền trên Meta. Sao chép token, quay lại tab <strong>Kết nối Meta</strong>, dán vào ô nhập rồi bấm <strong>Connect Meta</strong>.</li>
+        </ol>
+        <p>Nếu không thấy Meta App, tài khoản quảng cáo hoặc Page cần dùng, hãy nhờ quản trị viên Meta kiểm tra quyền. Nếu token hết hạn, tạo token mới và kết nối lại.</p>
+        <p>Chỉ dán token vào ô kết nối trên Vionyx Dashboard. Tránh gửi token qua chat hoặc chụp ảnh khi token đang hiển thị.</p>
+        <a href="https://developers.facebook.com/docs/graph-api/guides/explorer/" target="_blank" rel="noopener noreferrer">Xem tài liệu chính thức của Meta</a>
+      </div>
+    </div>
+  </section>
+  <div id="meta-workspace" hidden>
+    <section class="card meta-card meta-account-strip">
+      <div class="meta-top meta-studio-heading">
+        <div><h2 class="meta-studio-title" id="meta-studio-heading" tabindex="-1">Campaign manager</h2><p class="meta-note" id="meta-studio-description">Choose an ad account to view its campaigns.</p></div>
+        <div class="meta-buttons"><button class="btn" type="button" id="meta-refresh">Refresh campaigns</button><button class="btn primary" type="button" id="meta-new">New campaign</button><button class="btn" type="button" id="meta-manager-return" hidden>Back to campaigns</button></div>
+      </div>
+      <div class="meta-grid">
+        <label>Ad account<select id="meta-account"></select></label>
+      </div>
+    </section>
+    <section class="card meta-card" id="meta-manager">
+      <div class="meta-grid meta-filters">
+        <label>Find on this page<input id="meta-search" type="search" placeholder="Campaign name or ID"></label>
+        <label>Status<select id="meta-status-filter"><option value="">All statuses</option><option value="ACTIVE">On</option><option value="PAUSED">Off</option><option value="OTHER">Other</option></select></label>
+      </div>
+      <div id="meta-scope" class="meta-buttons meta-scope" style="margin:12px 0"></div>
+      <div class="meta-table"><table role="table" aria-label="Meta campaigns"><thead role="rowgroup"><tr role="row"><th role="columnheader" class="meta-name" scope="col">Name</th><th role="columnheader" scope="col">Delivery</th><th role="columnheader" scope="col">Budget</th><th role="columnheader" class="meta-actions" scope="col">Actions</th></tr></thead><tbody id="meta-rows" role="rowgroup"></tbody></table></div>
+      <div class="meta-buttons" style="margin-top:12px"><button class="btn" type="button" id="meta-prev" hidden>Previous page</button><button class="btn" type="button" id="meta-next" hidden>Next page</button></div>
+    </section>
+    <dialog id="meta-editor-dialog" aria-labelledby="meta-editor-title">
+      <form id="meta-editor" class="card meta-card">
+        <div class="meta-top meta-studio-heading"><h2 id="meta-editor-title">Edit selected item</h2><a class="btn" id="meta-editor-link" target="_blank" rel="noopener noreferrer">Open in Ads Manager</a></div>
+        <p id="meta-editor-details" class="meta-editor-details"></p>
+        <div class="meta-grid">
+          <label class="meta-span">Name<input name="name" required maxlength="200"></label>
+          <label id="meta-edit-budget-label"><span id="meta-edit-budget-name">Budget</span><input name="budget" inputmode="decimal"></label>
+          <label id="meta-edit-bid-label">Bid cap<input name="bid" inputmode="decimal"></label>
+          <label id="meta-edit-countries-label">Countries<input name="countries" placeholder="VN, US, GB"></label>
+          <label id="meta-edit-age-min-label">Minimum age<input name="ageMin" type="number" min="18" max="65"></label>
+          <label id="meta-edit-age-max-label">Maximum age<input name="ageMax" type="number" min="18" max="65"></label>
+          <label id="meta-edit-gender-label">Gender<select name="gender"><option value="">All</option><option value="1">Men</option><option value="2">Women</option></select></label>
+          <label id="meta-edit-start-label">Start time (if not started)<input name="start" type="datetime-local"></label>
+          <label id="meta-edit-end-label">End time<input name="end" type="datetime-local"></label>
+          <label id="meta-edit-creative-label" class="meta-span">Replace creative<select name="creativeId"></select></label>
+        </div>
+        <div class="meta-flow-footer"><p id="meta-edit-result" class="meta-status" role="status"></p><div class="meta-buttons meta-stage-actions"><button class="btn" type="button" id="meta-cancel">Cancel</button><button class="btn primary" type="submit">Save changes</button></div></div>
+      </form>
+    </dialog>
+    <section class="card meta-card" id="meta-builder-card" aria-label="Create an app campaign" hidden>
+      <ol id="meta-steps" class="meta-step-list" aria-label="Campaign setup steps">
+        <li><button class="btn" type="button" data-step="0" aria-current="step">Campaign</button></li>
+        <li><button class="btn" type="button" data-step="1">Budget &amp; timing</button></li>
+        <li><button class="btn" type="button" data-step="2">Audience</button></li>
+        <li><button class="btn" type="button" data-step="3">Creative</button></li>
+        <li><button class="btn" type="button" data-step="4">Review</button></li>
+      </ol>
+      <form id="meta-create" novalidate>
+        <fieldset data-stage="0">
+          <legend tabindex="-1">Campaign and app</legend>
+          <div class="meta-grid">
+            <label>Campaign name<input name="name" required maxlength="180"></label>
+            <label>Ad set name<input name="adsetName" maxlength="180" placeholder="Optional"></label>
+            <label>Ad name<input name="adName" maxlength="180" placeholder="Optional"></label>
+            <label>Meta App ID<input name="appId" inputmode="numeric" pattern="[0-9]{5,32}" required></label>
+            <label>Google Play URL<input name="storeUrl" type="url" required placeholder="https://play.google.com/store/apps/details?id=…"></label>
+            <label>Performance goal<select name="goal"><option value="APP_INSTALLS">App installs</option><option value="OFFSITE_CONVERSIONS">In-app events</option><option value="LINK_CLICKS">Link clicks</option></select></label>
+            <label id="meta-event-field" hidden>App event<select name="event"><option value="PURCHASE">Purchase</option><option value="COMPLETE_REGISTRATION">Complete registration</option><option value="START_TRIAL">Start trial</option><option value="SUBSCRIBE">Subscribe</option><option value="CONTENT_VIEW">Content view</option><option value="AD_IMPRESSION">In-app ad impression</option></select></label>
+          </div>
+        </fieldset>
+        <fieldset data-stage="1" hidden>
+          <legend tabindex="-1">Budget and schedule</legend>
+          <div class="meta-grid">
+            <label>Budget level<select name="budgetLevel"><option value="adset">Ad set (ABO)</option><option value="campaign">Campaign (CBO)</option></select></label>
+            <label>Budget type<select name="budgetType"><option value="daily_budget">Daily</option><option value="lifetime_budget">Lifetime</option></select></label>
+            <label><span>Budget <span class="meta-currency"></span></span><input name="budget" inputmode="decimal" required></label>
+            <label>Bid strategy<select name="bidStrategy"><option value="LOWEST_COST_WITHOUT_CAP">Highest volume</option><option value="LOWEST_COST_WITH_BID_CAP">Bid cap (ABO)</option></select></label>
+            <label id="meta-bid-field" hidden><span>Bid cap <span class="meta-currency"></span></span><input name="bid" inputmode="decimal"></label>
+            <label>Start time<input name="start" type="datetime-local"></label>
+            <label>End time<input name="end" type="datetime-local"></label>
+            <p class="meta-note meta-span">Dates use this browser’s time zone.</p>
+          </div>
+        </fieldset>
+        <fieldset data-stage="2" hidden>
+          <legend tabindex="-1">Audience and placements</legend>
+          <div class="meta-grid">
+            <label>Countries (ISO codes)<input name="countries" required placeholder="VN, US, GB"></label>
+            <label>Minimum age<input name="ageMin" type="number" value="18" min="18" max="65" required></label>
+            <label>Maximum age<input name="ageMax" type="number" value="65" min="18" max="65" required></label>
+            <label>Gender<select name="gender"><option value="">All</option><option value="1">Men</option><option value="2">Women</option></select></label>
+            <label>Audience mode<select name="advantageAudience"><option value="yes">Advantage+ audience</option><option value="no">Original audience</option></select></label>
+            <label>Placement mode<select name="placementMode"><option value="auto">Automatic</option><option value="manual">Manual platforms</option></select></label>
+            <label id="meta-placement-field" hidden>Platforms<select name="placements" multiple size="4"><option value="facebook">Facebook</option><option value="instagram">Instagram</option><option value="audience_network">Audience Network</option><option value="messenger">Messenger</option></select></label>
+          </div>
+        </fieldset>
+        <fieldset data-stage="3" hidden>
+          <legend tabindex="-1">Ad and creative</legend>
+          <div class="meta-grid">
+            <label>Creative format<select name="media"><option value="image">Single image</option><option value="video">Single video</option><option value="existing">Reuse a Meta creative</option></select></label>
+            <label id="meta-page-field">Facebook Page<select name="pageId"></select></label>
+            <label id="meta-ig-field">Instagram user ID (optional)<input name="instagramId" inputmode="numeric"></label>
+            <label id="meta-image-field">Image / video thumbnail<select name="imageHash"></select></label>
+            <label id="meta-video-field" hidden>Video<select name="videoId"></select></label>
+            <label id="meta-existing-field" hidden>Existing creative<select name="creativeId"></select></label>
+            <label id="meta-headline-field">Headline<input name="headline" maxlength="250"></label>
+            <label id="meta-description-field">Description<input name="description" maxlength="250"></label>
+            <label id="meta-copy-field" class="meta-span">Primary text<textarea name="message" maxlength="2000"></textarea></label>
+            <div class="meta-buttons meta-span"><button type="button" class="btn" id="meta-load-assets">Reload Meta assets</button><a id="meta-assets-link" target="_blank" rel="noopener noreferrer">Manage assets in Meta</a></div>
+          </div>
+        </fieldset>
+        <fieldset data-stage="4" hidden>
+        <legend tabindex="-1">Review before creating</legend>
+        <dl class="meta-review-fields" id="meta-review"></dl>
+        <p class="meta-note" style="margin-top:12px">Creates one campaign, one ad set and one ad on Meta. The campaign starts paused.</p>
+        <details>
+          <summary>Attribution and disclosures</summary>
+          <div class="meta-grid">
+            <label>Click window<select name="clickWindow"><option value="0">Meta default</option><option value="1">1 day</option><option value="7">7 days</option></select></label>
+            <label>View window<select name="viewWindow"><option value="0">Default / none</option><option value="1">1 day (with click window)</option></select></label>
+            <label>Special ad categories<select name="categories" multiple size="5"><option value="CREDIT">Credit</option><option value="EMPLOYMENT">Employment</option><option value="HOUSING">Housing</option><option value="FINANCIAL_PRODUCTS_SERVICES">Financial products and services</option><option value="ISSUES_ELECTIONS_POLITICS">Social issues, elections or politics</option></select></label>
+            <label>Beneficiary (if required)<input name="beneficiary" maxlength="200"></label>
+            <label>Payer (if required)<input name="payer" maxlength="200"></label>
+          </div>
+        </details>
+        </fieldset>
+        <div class="meta-flow-footer">
+          <p id="meta-create-result" class="meta-status" role="status"></p>
+          <div class="meta-buttons meta-stage-actions"><button type="button" id="meta-stage-back" class="btn" hidden>Back</button><button type="button" id="meta-stage-next" class="btn primary">Continue</button><button type="submit" id="meta-stage-submit" class="btn primary" hidden>Create paused campaign</button></div>
+        </div>
+      </form>
+    </section>
+  </div>
+</section>

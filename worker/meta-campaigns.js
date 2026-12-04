@@ -1,0 +1,428 @@
+const META_GRAPH = 'https://graph.facebook.com/v27.0/';
+const META_COOKIE = '__Secure-vionyx_meta';
+const META_AGE = 28800;
+const metaEncoder = new TextEncoder();
+const metaError = (message, status = 400) => Object.assign(new Error(message), { status });
+const metaId = value => /^\d{5,32}$/.test(String(value ?? '')) ? String(value) : '';
+const metaList = value => Array.isArray(value) ? [...new Set(value.map(String))] : [];
+
+function metaCookie(value, age = META_AGE) {
+  return `${META_COOKIE}=${value}; Path=/api/meta; Max-Age=${age}; HttpOnly; Secure; SameSite=Strict`;
+}
+
+function requestCookie(request, name) {
+  return request.headers.get('cookie')?.split(';').map(item => item.trim())
+    .find(item => item.startsWith(name + '='))?.slice(name.length + 1) || '';
+}
+
+async function metaKey(env) {
+  const bytes = await crypto.subtle.digest('SHA-256', metaEncoder.encode('vionyx/meta/v1\0' + env.AUTH_SESSION_SECRET));
+  return crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+
+async function sealMeta(request, env, session) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const additionalData = metaEncoder.encode(requestCookie(request, 'vionyx_session'));
+  const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData },
+    await metaKey(env), metaEncoder.encode(JSON.stringify(session)));
+  return base64url(iv) + '.' + base64url(new Uint8Array(ciphertext));
+}
+
+async function readMeta(request, env) {
+  try {
+    const [iv, ciphertext] = requestCookie(request, META_COOKIE).split('.');
+    if (!iv || !ciphertext) return null;
+    const additionalData = metaEncoder.encode(requestCookie(request, 'vionyx_session'));
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromBase64url(iv), additionalData },
+      await metaKey(env), fromBase64url(ciphertext));
+    const session = JSON.parse(new TextDecoder().decode(plain));
+    return session.expires > Date.now() ? session : null;
+  } catch {
+    return null;
+  }
+}
+
+async function metaGraph(token, path, { params = {}, body } = {}) {
+  const url = new URL(path, META_GRAPH);
+  url.search = new URLSearchParams(params);
+  const headers = { authorization: 'Bearer ' + token, accept: 'application/json' };
+  if (body) headers['content-type'] = 'application/x-www-form-urlencoded';
+  let response;
+  try {
+    response = await fetch(url, {
+      // Workers with older compatibility settings reject redirect: 'error'.
+      method: body ? 'POST' : 'GET', headers, redirect: 'manual',
+      body: body && new URLSearchParams(Object.entries(body).map(([key, value]) =>
+        [key, typeof value === 'object' ? JSON.stringify(value) : String(value)])),
+      signal: AbortSignal.timeout(15000)
+    });
+  } catch {
+    throw metaError(body
+      ? 'Could not reach Meta. Check the item in Ads Manager before resubmitting this change.'
+      : 'Could not reach Meta. Wait a moment and try again.', 502);
+  }
+  if (response.status >= 300 && response.status < 400) {
+    throw metaError('Meta returned an unexpected redirect. Try again later.', 502);
+  }
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload.error || !Object.keys(payload).length) {
+    const error = payload.error || {};
+    const detail = String(error.error_user_msg || error.message || 'Meta rejected this request.')
+      .replaceAll(token, '[redacted]').slice(0, 450);
+    throw metaError(detail + (error.error_subcode ? ` (Meta ${error.error_subcode})` : ''),
+      error.code === 190 ? 401 : response.status === 429 ? 429 : response.status >= 500 ? 502 : 400);
+  }
+  return payload;
+}
+
+async function metaEdge(token, path, fields, after = '') {
+  const params = { fields, limit: 100 };
+  if (after) params.after = after;
+  const result = await metaGraph(token, path, { params });
+  return { rows: result.data || [], next: result.paging?.next ? result.paging.cursors?.after || '' : '' };
+}
+
+async function metaBody(request) {
+  if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
+    throw metaError('Expected a JSON request.', 415);
+  }
+  if (Number(request.headers.get('content-length') || 0) > 20000) throw metaError('Request too large.', 413);
+  const source = await request.text();
+  if (source.length > 20000) throw metaError('Request too large.', 413);
+  try {
+    const data = JSON.parse(source);
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error();
+    return data;
+  } catch {
+    throw metaError('Invalid request.');
+  }
+}
+
+function metaText(value, max, label, optional = false) {
+  const text = String(value ?? '').trim();
+  if ((!text && !optional) || text.length > max) throw metaError(`Check ${label} (maximum ${max} characters).`);
+  return text;
+}
+
+function metaDate(value, label) {
+  if (!value) return '';
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) || !Number.isFinite(Date.parse(value))) {
+    throw metaError(`Check ${label}.`);
+  }
+  return value;
+}
+
+function metaAmount(value, label) {
+  if (!/^\d{1,12}$/.test(String(value ?? '')) || Number(value) <= 0) throw metaError(`Check ${label}.`);
+  return String(Number(value));
+}
+
+const META_GOALS = new Set(['APP_INSTALLS', 'OFFSITE_CONVERSIONS', 'LINK_CLICKS']);
+const META_EVENTS = new Set(['PURCHASE', 'COMPLETE_REGISTRATION', 'START_TRIAL', 'SUBSCRIBE', 'CONTENT_VIEW', 'AD_IMPRESSION']);
+const META_PLACEMENTS = new Set(['facebook', 'instagram', 'audience_network', 'messenger']);
+const META_CATEGORY = new Set(['CREDIT', 'EMPLOYMENT', 'HOUSING', 'ISSUES_ELECTIONS_POLITICS', 'FINANCIAL_PRODUCTS_SERVICES']);
+const META_FIELDS = {
+  campaign: 'id,name,status,effective_status,objective,daily_budget,lifetime_budget,account_id',
+  adset: 'id,name,status,effective_status,optimization_goal,daily_budget,lifetime_budget,bid_amount,bid_strategy,start_time,end_time,targeting,account_id,campaign_id',
+  ad: 'id,name,status,effective_status,account_id,adset_id'
+};
+
+async function metaAccount(token, account) {
+  if (!/^act_\d{5,32}$/.test(account || '')) throw metaError('Select a Meta ad account.');
+  const data = await metaGraph(token, account, { params: { fields: 'id,account_status,currency' } });
+  if (data.id !== account || Number(data.account_status) !== 1) throw metaError('This ad account is unavailable or disabled.', 403);
+  return data;
+}
+
+async function metaEntity(token, account, id, type) {
+  if (!metaId(id) || !Object.hasOwn(META_FIELDS, type)) throw metaError('Select a campaign item.');
+  const entity = await metaGraph(token, id, { params: { fields: META_FIELDS[type] } });
+  if ('act_' + entity.account_id !== account) throw metaError('This item belongs to another account.', 403);
+  return entity;
+}
+
+function metaCampaignSpec(form) {
+  const name = metaText(form.name, 200, 'campaign name');
+  const adsetName = metaText(form.adsetName, 200, 'ad set name', true) || name + ' | Ad set';
+  const adName = metaText(form.adName, 200, 'ad name', true) || name + ' | Ad';
+  const goal = String(form.goal);
+  const appId = metaId(form.appId);
+  if (!appId || !META_GOALS.has(goal)) throw metaError('Select an app and a supported performance goal.');
+  let store;
+  try { store = new URL(form.storeUrl); } catch { throw metaError('Enter a valid Google Play URL.'); }
+  if (store.origin !== 'https://play.google.com' || store.pathname !== '/store/apps/details'
+    || !/^[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+$/.test(store.searchParams.get('id') || '')) {
+    throw metaError('Enter a Google Play app details URL.');
+  }
+  const countries = metaList(form.countries).map(item => item.toUpperCase());
+  if (!countries.length || countries.length > 70 || countries.some(item => !/^[A-Z]{2}$/.test(item))) {
+    throw metaError('Enter ISO country codes such as VN, US or GB.');
+  }
+  const min = Number(form.ageMin), max = Number(form.ageMax);
+  if (!Number.isInteger(min) || !Number.isInteger(max) || min < 18 || max > 65 || max < min) {
+    throw metaError('Choose an age range between 18 and 65.');
+  }
+  const placements = metaList(form.placements);
+  if (placements.some(item => !META_PLACEMENTS.has(item))) throw metaError('Invalid placement.');
+  const categories = metaList(form.categories);
+  if (categories.some(item => !META_CATEGORY.has(item))) throw metaError('Invalid special ad category.');
+  const gender = String(form.gender || '');
+  if (!['', '1', '2'].includes(gender)) throw metaError('Invalid gender targeting.');
+  const targeting = {
+    geo_locations: { countries }, age_min: min, age_max: max, user_os: ['Android'], device_platforms: ['mobile'],
+    ...(gender && { genders: [Number(gender)] }),
+    ...(placements.length && { publisher_platforms: placements }),
+    ...(form.advantageAudience === true && { targeting_automation: { advantage_audience: 1 } })
+  };
+  const start = metaDate(form.start, 'start time'), end = metaDate(form.end, 'end time');
+  if (end && Date.parse(end) <= Math.max(Date.now(), start ? Date.parse(start) : 0)) {
+    throw metaError('End time must follow the start time and be in the future.');
+  }
+  if (!['adset', 'campaign'].includes(form.budgetLevel) || !['daily_budget', 'lifetime_budget'].includes(form.budgetType)) {
+    throw metaError('Select a supported budget type.');
+  }
+  if (form.budgetType === 'lifetime_budget' && !end) throw metaError('Set an end time for lifetime budget.');
+  const budget = { [form.budgetType]: metaAmount(form.budget, 'budget') };
+  const strategy = String(form.bidStrategy);
+  if (!['LOWEST_COST_WITHOUT_CAP', 'LOWEST_COST_WITH_BID_CAP'].includes(strategy)) throw metaError('Select a supported bid strategy.');
+  if (form.budgetLevel === 'campaign' && strategy !== 'LOWEST_COST_WITHOUT_CAP') throw metaError('Use ad set budget for bid cap.');
+  const promoted = { application_id: appId, object_store_url: store.toString() };
+  if (goal === 'OFFSITE_CONVERSIONS') {
+    if (!META_EVENTS.has(form.event)) throw metaError('Select an app event.');
+    promoted.custom_event_type = form.event;
+  }
+  const campaign = { name, objective: 'OUTCOME_APP_PROMOTION', status: 'PAUSED', special_ad_categories: categories };
+  if (categories.length) campaign.special_ad_category_country = countries;
+  if (form.budgetLevel === 'campaign') Object.assign(campaign, budget, { bid_strategy: strategy });
+  else campaign.is_adset_budget_sharing_enabled = false;
+  const adset = {
+    name: adsetName, status: 'ACTIVE', destination_type: 'APP', billing_event: 'IMPRESSIONS',
+    optimization_goal: goal, promoted_object: promoted, targeting,
+    ...(start && { start_time: start }), ...(end && { end_time: end })
+  };
+  if (form.budgetLevel === 'adset') Object.assign(adset, budget, { bid_strategy: strategy });
+  if (strategy === 'LOWEST_COST_WITH_BID_CAP') adset.bid_amount = metaAmount(form.bid, 'bid cap');
+  const beneficiary = metaText(form.beneficiary, 200, 'beneficiary', true);
+  const payer = metaText(form.payer, 200, 'payer', true);
+  if (beneficiary) adset.dsa_beneficiary = beneficiary;
+  if (payer) adset.dsa_payor = payer;
+  const clickWindow = Number(form.clickWindow || 0);
+  const viewWindow = Number(form.viewWindow || 0);
+  if (![0, 1, 7].includes(clickWindow) || ![0, 1].includes(viewWindow)) throw metaError('Invalid attribution window.');
+  if (clickWindow) {
+    adset.attribution_spec = [{ event_type: 'CLICK_THROUGH', window_days: clickWindow }];
+    if (viewWindow) adset.attribution_spec.push({ event_type: 'VIEW_THROUGH', window_days: viewWindow });
+  }
+  const creativeId = metaId(form.creativeId);
+  let creative = null;
+  if (form.media === 'existing' && !creativeId) throw metaError('Select an existing creative.');
+  if (form.media !== 'existing') {
+    const pageId = metaId(form.pageId);
+    if (!pageId) throw metaError('Select a Facebook Page.');
+    if (form.instagramId && !metaId(form.instagramId)) throw metaError('Invalid Instagram user ID.');
+    const message = metaText(form.message, 2000, 'primary text');
+    const headline = metaText(form.headline, 250, 'headline');
+    const description = metaText(form.description, 250, 'description', true);
+    const callToAction = { type: 'INSTALL_MOBILE_APP', value: { link: store.toString() } };
+    const imageHash = String(form.imageHash || '');
+    if (!/^[a-f0-9]{16,64}$/i.test(imageHash)) throw metaError('Select an image or video thumbnail from the Meta asset library.');
+    const story = { page_id: pageId, ...(form.instagramId && { instagram_user_id: String(form.instagramId) }) };
+    if (form.media === 'video') {
+      const video = metaId(form.videoId);
+      if (!video) throw metaError('Select a video from the Meta asset library.');
+      story.video_data = { video_id: video, image_hash: imageHash, message, title: headline, link_description: description, call_to_action: callToAction };
+    } else if (form.media === 'image') {
+      story.link_data = { image_hash: imageHash, link: store.toString(), message, name: headline, description, call_to_action: callToAction };
+    } else throw metaError('Select a creative format.');
+    creative = { name: adName + ' | Creative', object_story_spec: story };
+  }
+  return { campaign, adset, adName, creative, creativeId: form.media === 'existing' ? creativeId : '' };
+}
+
+const metaWrites = new Map();
+async function metaRunOnce(session, id, operation) {
+  if (!/^[0-9a-f-]{36}$/i.test(id || '')) throw metaError('Invalid submission ID.');
+  const now = Date.now(), key = session.id + ':' + id;
+  for (const [item, entry] of metaWrites) if (entry.until < now) metaWrites.delete(item);
+  if (metaWrites.has(key)) return metaWrites.get(key).result;
+  if (metaWrites.size >= 500) throw metaError('Too many outstanding writes. Wait before retrying.', 429);
+  const entry = { until: now + 600000, result: Promise.resolve().then(operation) };
+  metaWrites.set(key, entry);
+  return entry.result;
+}
+
+async function metaCreate(session, account, input) {
+  const spec = metaCampaignSpec(input);
+  const token = session.token;
+  const created = {};
+  try {
+    if (spec.creative) {
+      await metaGraph(token, spec.creative.object_story_spec.page_id, { params: { fields: 'id' } });
+    } else {
+      const existing = await metaGraph(token, spec.creativeId, { params: { fields: 'id,account_id' } });
+      if ('act_' + existing.account_id !== account) throw metaError('Creative belongs to another ad account.', 403);
+    }
+    const campaign = await metaGraph(token, account + '/campaigns', { body: spec.campaign });
+    if (!metaId(campaign.id)) throw metaError('Meta did not return a campaign ID. Check Ads Manager before retrying.', 502);
+    created.campaign = campaign.id;
+    const adset = await metaGraph(token, account + '/adsets', { body: { ...spec.adset, campaign_id: campaign.id } });
+    if (!metaId(adset.id)) throw metaError('Meta did not return an ad set ID.', 502);
+    created.adset = adset.id;
+    const creativeId = spec.creativeId || (await metaGraph(token, account + '/adcreatives', { body: spec.creative })).id;
+    if (!metaId(creativeId)) throw metaError('Meta did not return a creative ID.', 502);
+    if (spec.creative) created.creative = creativeId;
+    const ad = await metaGraph(token, account + '/ads', {
+      body: { name: spec.adName, adset_id: adset.id, creative: { creative_id: creativeId }, status: 'ACTIVE' }
+    });
+    if (!metaId(ad.id)) throw metaError('Meta did not return an ad ID.', 502);
+    created.ad = ad.id;
+    return { created, status: 'PAUSED' };
+  } catch (error) {
+    return { error: error.message, created, httpStatus: error.status || 502 };
+  }
+}
+
+async function metaUpdate(session, account, input) {
+  const { type, id, action } = input;
+  const entity = await metaEntity(session.token, account, id, type);
+  const body = {};
+  if (action === 'status') {
+    if (!['ACTIVE', 'PAUSED'].includes(input.status) || input.confirm !== true) throw metaError('Confirm the status change.');
+    body.status = input.status;
+  } else if (action === 'edit') {
+    if (input.name !== undefined) body.name = metaText(input.name, 200, 'name');
+    if (input.budget !== undefined && type !== 'ad') {
+      const field = Number(entity.daily_budget) > 0 ? 'daily_budget' : Number(entity.lifetime_budget) > 0 ? 'lifetime_budget' : '';
+      if (!field) throw metaError('This item has no budget. Update the level where the budget is set.');
+      body[field] = metaAmount(input.budget, 'budget');
+    }
+    if (type === 'adset') {
+      if (input.bid !== undefined) {
+        if (!['LOWEST_COST_WITH_BID_CAP', 'COST_CAP'].includes(entity.bid_strategy) || Number(entity.bid_amount) <= 0) {
+          throw metaError('The ad set does not have an editable bid amount.');
+        }
+        body.bid_amount = metaAmount(input.bid, 'bid cap');
+      }
+      const start = input.start === undefined ? '' : metaDate(input.start, 'start time');
+      const end = input.end === undefined ? '' : metaDate(input.end, 'end time');
+      const existingStart = Date.parse(entity.start_time || '');
+      const existingEnd = Date.parse(entity.end_time || '');
+      if (input.start !== undefined) {
+        if (!start || !Number.isFinite(existingStart) || existingStart <= Date.now() || Date.parse(start) <= Date.now()
+          || (Number.isFinite(existingEnd) && !end && Date.parse(start) >= existingEnd)) {
+          throw metaError('Set a future start before the end. Meta cannot reschedule an ad set that already started.');
+        }
+        body.start_time = start;
+      }
+      if (input.end !== undefined) {
+        if (!end || Date.parse(end) <= Math.max(Date.now(), Date.parse(start) || existingStart || 0)) {
+          throw metaError('Choose a future end time after the start.');
+        }
+        body.end_time = end;
+      }
+      const audienceChanged = ['countries', 'ageMin', 'ageMax', 'gender'].some(key => input[key] !== undefined);
+      if (audienceChanged) {
+        if (!entity.targeting?.geo_locations) throw metaError('Load this ad set’s targeting in Ads Manager.');
+        const targeting = Object.fromEntries(Object.entries(entity.targeting)
+          .filter(([key]) => key !== 'adgroup_id' && !key.startsWith('effective_')));
+        if (input.countries !== undefined) {
+          const countries = metaList(input.countries).map(item => item.toUpperCase());
+          if (!countries.length || countries.length > 70 || countries.some(item => !/^[A-Z]{2}$/.test(item))) {
+            throw metaError('Enter valid ISO country codes.');
+          }
+          targeting.geo_locations = { ...targeting.geo_locations, countries };
+        }
+        if (input.ageMin !== undefined || input.ageMax !== undefined) {
+          const min = Number(input.ageMin), max = Number(input.ageMax);
+          if (!Number.isInteger(min) || !Number.isInteger(max) || min < 18 || max > 65 || max < min) {
+            throw metaError('Choose an age range between 18 and 65.');
+          }
+          targeting.age_min = min;
+          targeting.age_max = max;
+        }
+        if (input.gender !== undefined) {
+          if (!['', '1', '2'].includes(input.gender)) throw metaError('Invalid gender targeting.');
+          if (input.gender) targeting.genders = [Number(input.gender)];
+          else delete targeting.genders;
+        }
+        body.targeting = targeting;
+      }
+    }
+    if (type === 'ad' && input.creativeId !== undefined) {
+      const creative = metaId(input.creativeId);
+      if (!creative) throw metaError('Enter a valid creative ID.');
+      const asset = await metaGraph(session.token, creative, { params: { fields: 'id,account_id' } });
+      if ('act_' + asset.account_id !== account) throw metaError('Creative belongs to another ad account.', 403);
+      body.creative = { creative_id: creative };
+    }
+  } else throw metaError('Unknown campaign action.');
+  if (!Object.keys(body).length) throw metaError('Choose a field to edit.');
+  const result = await metaGraph(session.token, String(id), { body });
+  if (result.success !== true) throw metaError('Meta did not confirm the update. Refresh before retrying.', 502);
+  return { updated: await metaEntity(session.token, account, id, type).catch(() => null) };
+}
+
+async function metaRoute(request, env) {
+  const url = new URL(request.url);
+  const path = url.pathname.slice('/api/meta/'.length);
+  const method = request.method;
+  if (!['GET', 'POST'].includes(method)) return json({ error: 'Method not allowed.' }, 405);
+  if (method === 'POST' && request.headers.get('origin') !== url.origin) return json({ error: 'Invalid request origin.' }, 403);
+  try {
+    if (path === 'connect' && method === 'POST') {
+      const { token } = await metaBody(request);
+      if (typeof token !== 'string' || !/^[A-Za-z0-9._|~-]{40,1700}$/.test(token)) throw metaError('Enter a valid Meta user access token.');
+      const identity = await metaGraph(token, 'me', { params: { fields: 'id,name' } });
+      const [permissions, accounts] = await Promise.all([
+        metaGraph(token, 'me/permissions'),
+        metaEdge(token, 'me/adaccounts', 'id,name,account_status,currency,timezone_name')
+      ]);
+      if (!metaId(identity.id) || !permissions.data?.some(item => item.permission === 'ads_management' && item.status === 'granted') || !accounts.rows.length) {
+        throw metaError('The Meta user needs ads_management and access to at least one ad account.', 403);
+      }
+      const value = await sealMeta(request, env, { token, id: identity.id, name: identity.name, expires: Date.now() + META_AGE * 1000 });
+      return json({ connected: true, name: identity.name }, 200, { 'set-cookie': metaCookie(value) });
+    }
+    if (path === 'disconnect' && method === 'POST') return json({ connected: false }, 200, { 'set-cookie': metaCookie('', 0) });
+    const session = await readMeta(request, env);
+    if (path === 'session' && method === 'GET') return json({ connected: Boolean(session), name: session?.name || '' });
+    if (!session) return json({ error: 'Connect your Meta account first.' }, 401);
+    const token = session.token;
+    const after = url.searchParams.get('after') || '';
+    if (after.length > 1500) throw metaError('Invalid page cursor.');
+    if (path === 'accounts' && method === 'GET') return json(await metaEdge(token, 'me/adaccounts', 'id,name,account_status,currency,timezone_name', after));
+    if (path === 'pages' && method === 'GET') return json(await metaEdge(token, 'me/accounts', 'id,name,tasks', after));
+    const input = method === 'POST' ? await metaBody(request) : {};
+    const account = String(input.account || url.searchParams.get('account') || '');
+    await metaAccount(token, account);
+    if (method === 'GET') {
+      if (path === 'campaigns') return json(await metaEdge(token, account + '/campaigns', META_FIELDS.campaign, after));
+      if (path === 'assets') {
+        const assetType = url.searchParams.get('type');
+        const assets = { image: ['adimages', 'hash,name'], video: ['advideos', 'id,title'], existing: ['adcreatives', 'id,name'] };
+        if (!Object.hasOwn(assets, assetType)) throw metaError('Invalid asset type.');
+        const [edge, fields] = assets[assetType];
+        return json(await metaEdge(token, account + '/' + edge, fields, after));
+      }
+      if (path === 'children') {
+        const type = url.searchParams.get('type');
+        if (!['campaign', 'adset'].includes(type)) throw metaError('Invalid item type.');
+        const entity = await metaEntity(token, account, url.searchParams.get('id'), type);
+        const child = type === 'campaign' ? 'adset' : 'ad';
+        return json({ entity, ...await metaEdge(token, entity.id + (child === 'adset' ? '/adsets' : '/ads'), META_FIELDS[child], after) });
+      }
+    }
+    if (method === 'POST' && path === 'create') {
+      const result = await metaRunOnce(session, input.requestId, () => metaCreate(session, account, input));
+      return json(result, result.httpStatus || 201);
+    }
+    if (method === 'POST' && path === 'update') {
+      return json(await metaRunOnce(session, input.requestId, () => metaUpdate(session, account, input)));
+    }
+    return json({ error: 'Not found.' }, 404);
+  } catch (error) {
+    const status = error.status || 502;
+    return json({ error: error.status ? error.message : 'Unable to complete the Meta request.' }, status,
+      status === 401 ? { 'set-cookie': metaCookie('', 0) } : {});
+  }
+}

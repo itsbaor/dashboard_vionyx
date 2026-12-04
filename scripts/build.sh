@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+project_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+dist_root="$project_root/dist"
+
+rm -rf "$dist_root"
+mkdir -p "$dist_root/server" "$dist_root/.openai"
+python3 - "$project_root" "$dist_root" <<'PYBUILD'
+import base64, pathlib, sys
+root, dist = map(pathlib.Path, sys.argv[1:])
+source = (root / "worker/index.js").read_text()
+page = (root / "index.html").read_text()
+for marker, path in (
+    ("<!-- VIONYX_META_PANEL -->", "meta-panel.html"),
+    ("/* VIONYX_META_SCRIPT */", "meta-panel.js"),
+):
+    if page.count(marker) != 1:
+        raise SystemExit(f"Expected exactly one {marker} marker in dashboard HTML")
+    page = page.replace(marker, (root / path).read_text())
+worker_marker = "/* VIONYX_META_WORKER */"
+if source.count(worker_marker) != 1:
+    raise SystemExit("Expected exactly one Meta worker marker")
+source = source.replace(worker_marker, (root / "worker/meta-campaigns.js").read_text())
+html = base64.b64encode(page.encode()).decode("ascii")
+marker = "__VIONYX_HTML_BASE64__"
+if source.count(marker) != 1:
+    raise SystemExit("Expected exactly one dashboard HTML marker in worker source")
+(dist / "server/index.js").write_text(source.replace(marker, html))
+(dist / ".openai/hosting.json").write_text((root / ".openai/hosting.json").read_text())
+PYBUILD
+
+echo "Built $dist_root"
