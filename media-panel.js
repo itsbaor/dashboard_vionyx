@@ -425,6 +425,7 @@ const mediaLibrary = (() => {
     const chosenItems = copyIds.map(byId).filter(Boolean);
     get('copy-summary').textContent = `${chosenItems.length} file (${megabytes(chosenItems.reduce((sum, item) => sum + item.size, 0))}) → ${copyChosen.size} ad account`;
     get('copy-start').disabled = !copyChosen.size || copying > 0;
+    get('copy-start').textContent = copying > 0 ? 'Đang copy…' : 'Bắt đầu copy';
   }
   let picking = false;
   function dialogMode(pick) {
