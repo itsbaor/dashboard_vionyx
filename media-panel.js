@@ -45,7 +45,10 @@ const VionyxLibrary = (() => {
       request.responseType = 'json';
       request.upload.onprogress = event => onProgress(event.loaded);
       request.onload = () => request.status >= 200 && request.status < 300 ? resolve(request.response) : reject(Object.assign(new Error(request.response?.error || 'Upload failed.'), { status: request.status }));
-      request.onerror = () => reject(new Error('Network error while uploading.'));
+      request.onerror = () => reject(new Error('Mất kết nối khi đang up.'));
+      // A part that stalls (sleeping laptop, dead Wi-Fi) is retried instead of hanging forever.
+      request.timeout = 300000;
+      request.ontimeout = () => reject(new Error('Phần này up quá lâu, đang thử lại.'));
       request.send(blob);
     });
   }
@@ -71,9 +74,11 @@ const VionyxLibrary = (() => {
             }));
             break;
           } catch (error) {
-            if (attempt >= 3 || (error.status && error.status < 500)) throw error;
+            if (attempt >= 8 || (error.status && error.status < 500 && error.status !== 429)) throw error;
             state('retry', part);
-            await new Promise(resolve => setTimeout(resolve, 2000 * attempt));
+            // Wait for the connection to come back, then back off a little more each time (max 30 s).
+            if (!navigator.onLine) await new Promise(resolve => addEventListener('online', resolve, { once: true }));
+            await new Promise(resolve => setTimeout(resolve, Math.min(30000, 2000 * attempt)));
           }
         }
       }
