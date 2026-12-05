@@ -53,17 +53,17 @@ async function adjustRows(env,period,specificDate=null,detail=false,startDate,en
       if(r.spend_source==='meta_hourly')cd.spend_source='meta_hourly';
     }
     if(isPaid)paid+=i;
-    let d=daily.get(day);if(!d){d={day,paid:0,organic:0,installs:0};daily.set(day,d)}
-    d.installs+=i;d[isPaid?'paid':'organic']+=i;
-    let n=networks.get(network);if(!n){n={network,installs:0,clicks:0,impressions:0,spend:0};networks.set(network,n)}
-    n.installs+=i;n.clicks+=c;n.impressions+=im;n.spend+=cost;
+    let d=daily.get(day);if(!d){d={day,paid:0,organic:0,installs:0,spend:0};daily.set(day,d)}
+    d.installs+=i;d.spend+=cost;d[isPaid?'paid':'organic']+=i;
+    let n=networks.get(network);if(!n){n={network,installs:0,clicks:0,impressions:0,spend:0,ad_revenue:0};networks.set(network,n)}
+    n.installs+=i;n.clicks+=c;n.impressions+=im;n.spend+=cost;n.ad_revenue+=revenue;
   }
   const grouped=new Map();
   for(const n of networks.values()){
     const low=n.network.toLowerCase();
     const group=low.includes('organic')?'Organic':(isMetaNetwork(low)?'Meta':(low.includes('google')?'Google Ads':n.network));
-    let g=grouped.get(group);if(!g){g={network:group,installs:0,clicks:0,impressions:0,spend:0};grouped.set(group,g)}
-    for(const k of ['installs','clicks','impressions','spend'])g[k]+=n[k];
+    let g=grouped.get(group);if(!g){g={network:group,installs:0,clicks:0,impressions:0,spend:0,ad_revenue:0};grouped.set(group,g)}
+    for(const k of ['installs','clicks','impressions','spend','ad_revenue'])g[k]+=n[k];
   }
   const outnet=[...grouped.values()].map(n=>({...n,ecpi:n.installs?n.spend/n.installs:0})).sort((a,b)=>b.spend-a.spend);
   for(const a of apps.values())a.ecpi=a.paid_installs?a.spend/a.paid_installs:0;

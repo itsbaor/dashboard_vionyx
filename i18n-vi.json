@@ -2434,5 +2434,45 @@
 {
 "re": "^Retry (\\d+) failed uploads?$",
 "vi": "Thử lại $1 file lỗi"
+},
+{
+"en": "Revenue and cost by day",
+"vi": "Doanh thu và chi phí theo ngày"
+},
+{
+"en": "AdMob revenue · Adjust spend · shown for ranges of 2 days or more",
+"vi": "Doanh thu AdMob · chi phí Adjust · hiện khi chọn từ 2 ngày trở lên"
+},
+{
+"en": "Most profitable day",
+"vi": "Ngày lời nhất"
+},
+{
+"en": "Worst day",
+"vi": "Ngày tệ nhất"
+},
+{
+"en": "Days at a loss",
+"vi": "Số ngày lỗ"
+},
+{
+"en": "Revenue below spend",
+"vi": "Doanh thu thấp hơn chi phí"
+},
+{
+"en": "Revenue",
+"vi": "Doanh thu"
+},
+{
+"re": "^Selected period · (.+)$",
+"vi": "Kỳ đã chọn · $1"
+},
+{
+"re": "^(.+) · Revenue (.+) · Spend (.+) · Profit (.+)$",
+"vi": "$1 · Doanh thu $2 · Chi phí $3 · Lợi nhuận $4"
+},
+{
+"en": "Revenue is the ad revenue Adjust attributes to each network, the same figure as the Day revenue column. Adjust does not see every app's ad revenue, so it is lower than AdMob revenue on the Overview and ROAS here reads lower.",
+"vi": "Doanh thu là doanh thu quảng cáo Adjust gán cho từng network, cùng số với cột Doanh thu ngày. Adjust không thấy hết doanh thu quảng cáo của mọi app nên số này thấp hơn doanh thu AdMob ở Tổng quan, và ROAS ở đây cũng thấp hơn."
 }
 ]
