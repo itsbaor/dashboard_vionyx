@@ -60,7 +60,7 @@ const VionyxLibrary = (() => {
   // A lost connection pauses every upload on this page at one shared gate, which asks the dashboard every
   // 5 seconds and opens as soon as it answers. Wi-Fi that stays "connected" without internet counts as lost too.
   // After 30 minutes without an answer the uploads stop, keeping what is already sent for Retry.
-  const OFFLINE_LIMIT = 30 * 60000;
+  const OFFLINE_LIMIT = 30 * 60000, PART_LANES = 2, FILE_LANES = 3;
   let gate = null, offlineSince = 0;
   function waitForNetwork() {
     offlineSince ||= Date.now();
@@ -101,36 +101,54 @@ const VionyxLibrary = (() => {
       job = { id: started.id, size: started.part_size, count: started.parts, done: [], thumb: Boolean(info.thumb) };
       open.set(file, job);
     }
-    const began = Date.now(), resumedAt = job.done.length * job.size;
-    try {
-      for (let part = job.done.length + 1; part <= job.count; part++) {
-        const offset = (part - 1) * job.size, blob = file.slice(offset, Math.min(file.size, offset + job.size));
-        for (let failures = 0; ;) {
-          try {
-            job.done.push(await sendPart(job.id, part, blob, loaded => {
-              const sent = offset + loaded, seconds = (Date.now() - began) / 1000, rate = (sent - resumedAt) / seconds;
-              progress(sent, file.size, seconds > 2 && rate > 0 ? Math.round((file.size - sent) / rate) : 0);
-            }));
-            break;
-          } catch (error) {
-            if (error.status && error.status < 500 && error.status !== 429) throw Object.assign(error, { final: true });
-            if (!error.status) {
-              // No answer at all: the connection dropped. Wait for it; this part goes again from its start.
-              // A drop while the dashboard answers at once is not the network: give up after a few.
-              state('offline', part);
-              const waited = Date.now();
-              await waitForNetwork();
-              if (Date.now() - waited < 9000 && ++failures >= 8) throw new Error('The upload keeps getting cut off. Click Retry.');
-              state('resume', part);
-              continue;
-            }
-            // The server answered with an error: try a few more times, a little later each time.
-            if (++failures >= 8) throw error;
-            state('retry', part);
-            await new Promise(resolve => setTimeout(resolve, Math.min(30000, 2000 * failures)));
+    // Two parts of a file go up at once (one connection reaches about 2/3 of a 100 Mbps line; several fill it).
+    // job.done[i] holds part i + 1 once the server has it, so Retry sends only the gaps.
+    const partBytes = part => Math.min(job.size, file.size - (part - 1) * job.size);
+    const sentBefore = job.done.reduce((sum, item, index) => item ? sum + partBytes(index + 1) : sum, 0);
+    const began = Date.now(), inFlight = new Map(), todo = [];
+    for (let part = 1; part <= job.count; part++) if (!job.done[part - 1]) todo.push(part);
+    const report = () => {
+      const sent = job.done.reduce((sum, item, index) => item ? sum + partBytes(index + 1) : sum, 0) + [...inFlight.values()].reduce((a, b) => a + b, 0);
+      const seconds = (Date.now() - began) / 1000, rate = (sent - sentBefore) / seconds;
+      progress(sent, file.size, seconds > 2 && rate > 0 ? Math.round((file.size - sent) / rate) : 0);
+    };
+    let stopped = false;
+    async function sendOne(part) {
+      const offset = (part - 1) * job.size, blob = file.slice(offset, offset + partBytes(part));
+      for (let failures = 0; ;) {
+        try {
+          inFlight.set(part, 0);
+          const done = await sendPart(job.id, part, blob, loaded => { inFlight.set(part, loaded); report(); });
+          inFlight.delete(part);
+          job.done[part - 1] = done;
+          report();
+          return;
+        } catch (error) {
+          inFlight.delete(part);
+          if (error.status && error.status < 500 && error.status !== 429) throw Object.assign(error, { final: true });
+          if (!error.status) {
+            // No answer at all: the connection dropped. Wait for it; this part goes again from its start.
+            // A drop while the dashboard answers at once is not the network: give up after a few.
+            state('offline', part);
+            const waited = Date.now();
+            await waitForNetwork();
+            if (Date.now() - waited < 9000 && ++failures >= 8) throw new Error('The upload keeps getting cut off. Click Retry.');
+            state('resume', part);
+            continue;
           }
+          // The server answered with an error: try a few more times, a little later each time.
+          if (++failures >= 8) throw error;
+          state('retry', part);
+          await new Promise(resolve => setTimeout(resolve, Math.min(30000, 2000 * failures)));
         }
       }
+    }
+    try {
+      await Promise.all(Array.from({ length: Math.min(PART_LANES, todo.length) }, async () => {
+        while (todo.length && !stopped) {
+          try { await sendOne(todo.shift()); } catch (error) { stopped = true; throw error; }
+        }
+      }));
       state('finishing');
       const { item } = await steady(() => post('upload/complete', { id: job.id, parts: job.done }), state);
       open.delete(file);
@@ -201,7 +219,7 @@ const VionyxLibrary = (() => {
   }
   const waitText = (seconds, throttled) => !seconds ? 'Waiting for a slot…'
     : throttled ? `Meta is rate-limiting this account; resuming in ${seconds > 90 ? Math.ceil(seconds / 60) + ' min' : seconds + 's'}` : `Network or Meta hiccup; retrying in ${seconds}s`;
-  return { megabytes, clock, probe, upload, post, check, copy, waitText, stateText };
+  return { megabytes, clock, probe, upload, post, check, copy, waitText, stateText, FILE_LANES };
 })();
 
 const mediaLibrary = (() => {
@@ -423,7 +441,7 @@ const mediaLibrary = (() => {
     }
     renderRetryAll();
     const pending = rows.map(ui => ({ file: ui.file, ui }));
-    await Promise.all(Array.from({ length: Math.min(2, pending.length) }, async () => { while (pending.length) await work(pending.shift()); }));
+    await Promise.all(Array.from({ length: Math.min(VionyxLibrary.FILE_LANES, pending.length) }, async () => { while (pending.length) await work(pending.shift()); }));
   }
   function renderRetryAll() {
     let bar = get('queue').querySelector('.ml-qhead');

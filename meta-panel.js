@@ -805,7 +805,7 @@ const metaPanel = (() => {
       }
     };
     const pending = [...jobs];
-    await Promise.all(Array.from({ length: Math.min(2, pending.length) }, async () => { while (pending.length) await work(pending.shift()); }));
+    await Promise.all(Array.from({ length: Math.min(VionyxLibrary.FILE_LANES, pending.length) }, async () => { while (pending.length) await work(pending.shift()); }));
   }
   let pollDelay = 10000;
   async function pollVideos(soon = false) {
