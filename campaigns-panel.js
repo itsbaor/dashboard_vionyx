@@ -256,7 +256,35 @@ const campaignsPanel = (() => {
       ? `<b>${compact(list.length)}</b> campaigns${metaText} · Spend <b>${money(spend)}</b> · Ad revenue <b>${money(revenue)}</b> · Profit <b class="${revenue - spend >= 0 ? 'cmp-pos' : 'cmp-neg'}">${money(revenue - spend)}</b> · ROAS <b>${spend ? (revenue / spend * 100).toFixed(1) + '%' : '—'}</b>`
       : 'Loading numbers for the selected period…';
   }
+  // Paging happens here, so a render builds only the rows on screen (not the whole list).
+  const PAGER_SIZES = [5, 10, 30, 50, 100], pagerKey = 'vionyx_rows:cmpBody';
+  let page = 0, pageSize = Number(localStorage.getItem(pagerKey)) || 10, pageSig = '', frame = 0;
+  const pager = document.createElement('div');
+  pager.className = 'table-pager';
+  pager.hidden = true;
+  body.closest('.tablewrap').after(pager);
+  pager.addEventListener('change', event => { pageSize = Number(event.target.value) || 10; localStorage.setItem(pagerKey, String(pageSize)); page = 0; renderNow(); });
+  pager.addEventListener('click', event => {
+    const step = Number(event.target.closest('[data-step]')?.dataset.step);
+    if (!step) return;
+    page += step;
+    renderNow();
+    body.closest('.tablewrap').scrollIntoView({ block: 'nearest' });
+  });
+  function drawPager() {
+    const total = shown.length, pages = Math.max(1, Math.ceil(total / pageSize));
+    pager.hidden = !numbers || total <= PAGER_SIZES[0];
+    if (pager.hidden) return;
+    const from = page * pageSize + 1, to = Math.min(total, (page + 1) * pageSize), n = value => value.toLocaleString('en-US');
+    pager.innerHTML = `<label>Rows <select aria-label="Rows per page">${PAGER_SIZES.map(size => `<option value="${size}"${size === pageSize ? ' selected' : ''}>${size}</option>`).join('')}</select></label><span>${n(from)}–${n(to)} of ${n(total)}</span><button type="button" class="btn" data-step="-1"${page ? '' : ' disabled'}>← Previous</button><span>Page ${page + 1} of ${pages}</span><button type="button" class="btn" data-step="1"${page < pages - 1 ? '' : ' disabled'}>Next →</button>`;
+  }
+  // Several updates in one moment (Meta batches, lookups, clicks) draw once.
   function render() {
+    if (!frame) frame = requestAnimationFrame(() => { frame = 0; renderNow(); });
+  }
+  function renderNow() {
+    cancelAnimationFrame(frame);
+    frame = 0;
     if (!el('campaigns').classList.contains('active')) return;
     build();
     filters();
@@ -269,8 +297,13 @@ const campaignsPanel = (() => {
       if (th.dataset.sort === sort.key) th.setAttribute('aria-sort', sort.dir < 0 ? 'descending' : 'ascending'); else th.removeAttribute('aria-sort');
     }
     for (const key of [...picked]) if (!shown.some(row => row.key === key && row.meta)) picked.delete(key);
+    // Another filter, search or sort goes back to page 1; new numbers or a toggle keep the page.
+    const sig = shown.map(row => row.key).join(',');
+    if (sig !== pageSig) { pageSig = sig; page = 0; }
+    page = Math.max(0, Math.min(page, Math.ceil(shown.length / pageSize) - 1));
     body.innerHTML = !numbers ? '<tr><td colspan="11" class="no-data"><span class="spin">↻</span> Loading campaigns for the selected period…</td></tr>'
-      : shown.length ? shown.map(rowHtml).join('') : '<tr><td colspan="11" class="no-data">No campaigns match the selected filters.</td></tr>';
+      : shown.length ? shown.slice(page * pageSize, (page + 1) * pageSize).map(rowHtml).join('') : '<tr><td colspan="11" class="no-data">No campaigns match the selected filters.</td></tr>';
+    drawPager();
     const pickable = shown.filter(row => row.meta);
     el('cmpAll').checked = pickable.length > 0 && pickable.every(row => picked.has(row.key));
     bulkBar();
@@ -448,7 +481,6 @@ const campaignsPanel = (() => {
   for (const id of ['cmpApp', 'cmpOwner', 'cmpNet', 'cmpStatus']) el(id).onchange = render;
   el('cmpSearch').oninput = render;
   el('cmpNew').onclick = () => metaPanel.create();
-  tablePager('cmpBody', { top: tr => tr.classList.contains('cmp-row') });
 
   let metaLoadedAt = 0;
   async function open(force = false) {

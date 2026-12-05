@@ -21,16 +21,19 @@
     if (entry.en != null) exact.set(entry.en, entry.vi);
     else if (entry.re) { try { patterns.push([new RegExp(entry.re), entry.vi]); } catch {} }
   }
-  const letters = /[A-Za-z]/;
+  const letters = /[A-Za-z]/, memo = new Map();
   function translate(value) {
     const key = value.replace(/\s+/g, ' ').trim();
     if (!key || !letters.test(key)) return null;
     let out = exact.get(key);
-    if (out == null) {
+    if (out == null && memo.has(key)) out = memo.get(key);
+    else if (out == null) {
       for (const [re, vi] of patterns) {
         const match = key.match(re);
         if (match) { out = vi.replace(/\$(\d)/g, (_, n) => { const part = match[n] ?? ''; return exact.get(part) ?? part; }); break; }
       }
+      if (memo.size > 5000) memo.clear();
+      memo.set(key, out);
     }
     if (out == null || out === key) return null;
     const lead = value.match(/^\s*/)[0], tail = value.match(/\s*$/)[0];
