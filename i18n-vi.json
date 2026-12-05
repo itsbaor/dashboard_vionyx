@@ -1588,6 +1588,10 @@
 "vi": "= paid $1 + các mục này."
 },
 {
+"re": "^([\\d,.]+[KMB]?) installs · eCPI (.+)$",
+"vi": "$1 lượt cài · eCPI $2"
+},
+{
 "re": "^Spend · eCPI (.+)$",
 "vi": "Chi phí · eCPI $1"
 },
