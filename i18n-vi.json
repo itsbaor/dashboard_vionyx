@@ -2300,6 +2300,18 @@
 "vi": "$1Meta (#80004): ad account đang bị giới hạn số lần gọi API. Đợi vài phút rồi thử lại. Meta cho chạy lại sau khoảng $2 phút."
 },
 {
+"re": "^(.*?)Paused for Meta's hourly call limit on this ad account \\((\\d+)% used\\)\\. Resumes by itself in about (\\d+) min\\.$",
+"vi": "$1Tạm dừng: ad account đã dùng $2% hạn mức gọi Meta trong giờ. Tự chạy tiếp sau khoảng $3 phút."
+},
+{
+"re": "^(.*?)Paused for Meta's hourly call limit on this ad account\\. Resumes by itself in about (\\d+) min\\.$",
+"vi": "$1Tạm dừng vì hạn mức gọi Meta trong giờ của ad account. Tự chạy tiếp sau khoảng $2 phút."
+},
+{
+"re": "^Meta has not finished these videos after 3 hours\\. Check them in Ads Manager, then retry\\.$",
+"vi": "Meta chưa xử lý xong các video này sau 3 giờ. Kiểm tra trong Ads Manager rồi thử lại."
+},
+{
 "en": "Search…",
 "vi": "Tìm…"
 },

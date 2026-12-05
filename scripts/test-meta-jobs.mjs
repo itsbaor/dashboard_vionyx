@@ -67,6 +67,17 @@ globalThis.fetch = async (resource, options = {}) => {
   throw new Error('Unexpected GET ' + path);
 };
 
+// Meta's usage header for the ad account (x-business-use-case-usage), when a test sets one.
+let usage = null;
+const plainFetch = globalThis.fetch;
+globalThis.fetch = async (resource, options) => {
+  const response = await plainFetch(resource, options);
+  if (!usage) return response;
+  const headers = new Headers(response.headers);
+  headers.set('x-business-use-case-usage', JSON.stringify(usage));
+  return new Response(response.body, { status: response.status, headers });
+};
+
 const env = {
   AUTH_SESSION_SECRET: 'fixture-with-no-production-credentials',
   DASHBOARD_ADMIN_EMAIL: 'admin@example.test', DASHBOARD_ADMIN_PASSWORD: 'fixture-admin',
@@ -201,6 +212,32 @@ assert.equal((await call('/api/meta-jobs/list', member)).data.rows.length, 2);
 // The tick needs POST; the jobs API needs a session.
 assert.equal((await worker.fetch(new Request(origin + '/api/jobs/tick'), env)).status, 405);
 assert.equal((await worker.fetch(new Request(origin + '/api/meta-jobs/list'), env)).status, 401);
+
+// Near the ad account's hourly limit: one job per account runs, it stops calling Meta at 85 %, and the
+// other jobs of the account wait without calling Meta at all.
+const paced = await call('/api/meta-jobs/submit', member, { campaigns: ['VIO_PACE_1', 'VIO_PACE_2'].map(name => ({ key: name, account, adsets: [{ input: { ...base, name }, media: [{ metaId: '500100', account, name: 'Old clip' }] }] })) });
+assert.equal(paced.status, 201);
+usage = { [account.slice(4)]: [{ type: 'ads_management', call_count: 92, total_cputime: 5, total_time: 5, estimated_time_to_regain_access: 0 }] };
+posts.length = 0;
+assert.equal((await tick()).ran, 1, 'one job per ad account at a time');
+const pacedJobs = await Promise.all(paced.data.jobs.map(async item => (await call('/api/meta-jobs/item?id=' + item.id, member)).data.job));
+const pausedJob = pacedJobs.find(item => item.state === 'waiting');
+assert.ok(pausedJob, JSON.stringify(pacedJobs.map(item => [item.state, item.note])));
+assert.match(pausedJob.note, /Paused for Meta's hourly call limit on this ad account \(92% used\)\. Resumes by itself in about 5 min\./);
+assert.ok(pausedJob.next_at > Date.now() + 4 * 60000);
+assert.ok(posts.length <= 2, 'stops right after the call that reported 92 %: ' + posts.map(item => item.path).join(', '));
+const before = posts.length;
+due();
+await tick();
+assert.equal(posts.length, before, 'a paused account gets no calls');
+for (const item of paced.data.jobs) {
+  const one = (await call('/api/meta-jobs/item?id=' + item.id, member)).data.job;
+  assert.equal(one.state, 'waiting');
+  assert.match(one.note, /^Paused for Meta/);
+  assert.equal(one.log.filter(entry => /Paused for Meta/.test(entry.message)).length, 1, 'the pause is logged once');
+  assert.equal((await call('/api/meta-jobs/cancel', member, { id: item.id })).status, 200);
+}
+usage = null;
 
 // Templates: save, replace by name, shared visibility, delete.
 assert.equal((await call('/api/meta-jobs/templates/save', member, { name: 'US installs', data: { campaign: { budgetLevel: 'adset' } } })).status, 200);

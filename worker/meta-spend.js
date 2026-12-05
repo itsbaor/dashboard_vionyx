@@ -169,7 +169,9 @@ function normalizeAccountId(value) {
 }
 
 const metaSpendTokens = new Map();
-const META_SPEND_ACCOUNTS_RETRY_MS = 2 * 60 * 1000;
+// After a refused listing (#80004 while any account is limited), the saved list is used for 15 min: each
+// refused call also counts as an error against the app.
+const META_SPEND_ACCOUNTS_RETRY_MS = 15 * 60 * 1000;
 const META_SPEND_ACCOUNT_SCHEMA = `CREATE TABLE IF NOT EXISTS meta_spend_account (
     account_id TEXT PRIMARY KEY,
     account_name TEXT,

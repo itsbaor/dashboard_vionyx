@@ -171,6 +171,16 @@ async function jobSave(env, job, fields) {
 
 // A wait that is not a failure: Meta still processing, a rate limit, or a network error worth retrying.
 const jobWait = (message, seconds, transient = false) => Object.assign(new Error(message), { wait: seconds, transient });
+// The ad account (or the app) is near Meta's hourly call limit: the job stops calling and resumes on its own.
+function jobLimitWait(account, ms) {
+  const pct = metaAccountPct(account), min = Math.max(1, Math.ceil(ms / 60000));
+  return Object.assign(jobWait(`Paused for Meta's hourly call limit on this ad account${pct ? ` (${pct}% used)` : ''}. Resumes by itself in about ${min} min.`, Math.ceil(ms / 1000) + 5), { limit: true });
+}
+// Checked before every Meta call of a job, from what Meta's last answers said about the account.
+function jobGate(job) {
+  const ms = metaAccountWaitMs(job.account);
+  if (ms > 0) throw jobLimitWait(job.account, ms);
+}
 
 async function jobMediaStep(env, token, job, spec, deadline) {
   job.progress.media ||= spec.adsets.map(set => set.media.map(() => null));
@@ -194,6 +204,7 @@ async function jobMediaRound(env, token, job, spec, deadline) {
   const libs = [...byLib.keys()];
   let index = 0;
   const runOne = async lib => {
+    jobGate(job);
     const entries = byLib.get(lib);
     const state = job.progress.uploads?.[lib];
     const result = await metaPush(env, token, job.account, { mediaId: lib, ...(state && { upload: state }) }, job.origin);
@@ -220,15 +231,18 @@ async function jobMediaRound(env, token, job, spec, deadline) {
 async function jobVideoStep(token, job, spec) {
   const ids = [...new Set(spec.adsets.flatMap((set, s) => set.input.media === 'video' ? job.progress.media[s].map(item => item.id) : []))];
   if (!ids.length) return;
+  jobGate(job);
   const rows = [];
   for (let start = 0; start < ids.length; start += 50) rows.push(...await metaVideoPoll(token, job.account, ids.slice(start, start + 50)));
   const failed = rows.filter(video => video.state === 'error');
   if (failed.length) throw metaError(`Meta could not process ${failed.length} video${failed.length === 1 ? '' : 's'} (${failed.map(video => video.id).join(', ')}). Remove ${failed.length === 1 ? 'it' : 'them'} or upload again.`, 409);
   const ready = rows.filter(video => video.ready).length;
   if (ready < ids.length) {
+    // Polled every 1 to 5 minutes: each check is a call on the ad account's hourly limit.
     job.progress.waits = (job.progress.waits || 0) + 1;
-    if (job.progress.waits > 240) throw metaError('Meta has been processing these videos for over 2 hours. Check them in Ads Manager, then retry.', 409);
-    throw jobWait(`Meta is processing videos: ${ready}/${ids.length} ready`, Math.min(90, 20 + job.progress.waits * 5));
+    job.progress.videosSince ||= Date.now();
+    if (Date.now() - job.progress.videosSince > 3 * 3600000) throw metaError('Meta has not finished these videos after 3 hours. Check them in Ads Manager, then retry.', 409);
+    throw jobWait(`Meta is processing videos: ${ready}/${ids.length} ready`, Math.min(300, 60 + job.progress.waits * 20));
   }
   jobLog(job.progress, 'videos', `Meta finished processing ${ids.length} video${ids.length === 1 ? '' : 's'}.`);
 }
@@ -237,6 +251,7 @@ async function jobCreateStep(env, token, job, spec, deadline) {
   const specs = spec.adsets.map((set, s) => metaCampaignSpec({ ...set.input, ...jobMediaInput(set.input, (job.progress.media?.[s] || []).map(item => item.id), set.media) }));
   const created = job.progress.created ||= { campaign: '', adsets: [] };
   if (!created.campaign) {
+    jobGate(job);
     await metaGraph(token, job.account + '/campaigns', { body: { ...specs[0].campaign, execution_options: ['validate_only'] } });
     jobLog(job.progress, 'campaign', 'Meta validated the campaign (validate_only).');
     const campaign = await metaGraph(token, job.account + '/campaigns', { body: specs[0].campaign });
@@ -249,6 +264,7 @@ async function jobCreateStep(env, token, job, spec, deadline) {
     const one = specs[s];
     const set = created.adsets[s] ||= { id: '', creatives: [], ads: [] };
     if (!set.id) {
+      jobGate(job);
       job.note = `Creating ad set ${s + 1}/${specs.length}`;
       await metaGraph(token, job.account + '/adsets', { body: { ...one.adset, campaign_id: created.campaign, execution_options: ['validate_only'] } });
       jobLog(job.progress, 'adset', `Meta validated ad set ${s + 1} (validate_only).`);
@@ -260,6 +276,7 @@ async function jobCreateStep(env, token, job, spec, deadline) {
     }
     if (one.creativeId) {
       if (!set.ads[0]) {
+        jobGate(job);
         const existing = await metaGraph(token, one.creativeId, { params: { fields: 'id,account_id' } });
         if ('act_' + existing.account_id !== job.account) throw metaError('Creative belongs to another ad account.', 403);
         const ad = await metaGraph(token, job.account + '/ads', { body: { name: one.adName, adset_id: set.id, creative: { creative_id: one.creativeId }, status: 'ACTIVE' } });
@@ -270,11 +287,12 @@ async function jobCreateStep(env, token, job, spec, deadline) {
       }
       continue;
     }
-    if (one.videos.length && set.ads.filter(Boolean).length < one.creatives.length) await metaVideoThumbnails(token, one, job.account);
+    if (one.videos.length && set.ads.filter(Boolean).length < one.creatives.length) { jobGate(job); await metaVideoThumbnails(token, one, job.account); }
     const todo = one.creatives.map((creative, index) => ({ creative, index })).filter(entry => !set.ads[entry.index]);
     let made = 0;
     await metaPool(todo, 4, async ({ creative, index }) => {
       if (Date.now() > deadline) return;
+      jobGate(job);
       if (!set.creatives[index]) {
         const result = await metaGraph(token, job.account + '/adcreatives', { body: creative });
         if (!metaId(result.id)) throw metaError('Meta did not return a creative ID.', 502);
@@ -300,6 +318,9 @@ async function jobRun(env, token, job, deadline) {
   delete job.log;
   if (!spec) return jobSave(env, job, { state: 'failed', step: 'check', note: 'This job is damaged. Build the campaign again.', lease: 0 });
   try {
+    // Near the account's limit: wait without calling Meta at all.
+    const limited = await metaAccountWait(job.account);
+    if (limited > 0) throw jobLimitWait(job.account, limited);
     if (!job.progress.started) {
       job.progress.started = Date.now();
       jobLog(job.progress, 'start', `Started by the server: ${spec.adsets.length} ad set${spec.adsets.length === 1 ? '' : 's'}, ${spec.adsets.reduce((sum, set) => sum + Math.max(set.media.length, set.input.media === 'existing' ? 1 : 0), 0)} ads.`);
@@ -323,18 +344,25 @@ async function jobRun(env, token, job, deadline) {
   } catch (error) {
     if (error.wait) {
       // Waiting for Meta or for more time: not a failure, no attempt used.
-      if (error.message !== job.note) jobLog(job.progress, job.step, error.message);
+      // A limit pause is logged once, not again each time it is extended.
+      if (error.message !== job.note && !(error.limit && String(job.note).startsWith('Paused for Meta'))) jobLog(job.progress, job.step, error.message);
       return jobSave(env, job, { state: 'waiting', note: error.message, next_at: Date.now() + error.wait * 1000, lease: 0 });
     }
     const status = error.status || 502;
-    if (status === 409 && /processing|thumbnail/i.test(error.message) && (job.progress.waits || 0) < 240) {
+    if (status === 409 && /still processing|thumbnail/i.test(error.message) && (job.progress.waits || 0) < 240) {
       job.progress.waits = (job.progress.waits || 0) + 1;
       jobLog(job.progress, job.step, error.message);
-      return jobSave(env, job, { state: 'waiting', note: error.message, next_at: Date.now() + 30000, lease: 0 });
+      return jobSave(env, job, { state: 'waiting', note: error.message, next_at: Date.now() + 120000, lease: 0 });
     }
-    const transient = status === 429 || status >= 500;
+    if (status === 429) {
+      // Rate limit: a wait, not a failure. The account is marked busy (metaAccountNote), so every job on it waits.
+      const pause = jobLimitWait(job.account, Math.max(metaAccountWaitMs(job.account), (error.retryAfter || 60) * 1000));
+      if (!String(job.note).startsWith('Paused for Meta')) jobLog(job.progress, job.step, `${error.message} ${pause.message}`, false);
+      return jobSave(env, job, { state: 'waiting', note: pause.message, next_at: Date.now() + pause.wait * 1000, lease: 0 });
+    }
+    const transient = status >= 500;
     if (transient && (job.attempts || 0) < 8) {
-      const wait = status === 429 ? Math.max(60, error.retryAfter || 60) : Math.min(600, 30 * 2 ** (job.attempts || 0));
+      const wait = Math.min(600, 30 * 2 ** (job.attempts || 0));
       jobLog(job.progress, job.step, `${error.message} Retrying in ${Math.ceil(wait / 60)} min.`, false);
       return jobSave(env, job, { state: 'waiting', note: `${error.message} Retrying automatically.`, next_at: Date.now() + wait * 1000, lease: 0, attempts: (job.attempts || 0) + 1 });
     }
@@ -345,9 +373,19 @@ async function jobRun(env, token, job, deadline) {
 
 let jobTicking = null;
 async function jobTick(env, limit = 4) {
+  metaLogDb = env.DB || metaLogDb;
   await jobSchema(env);
   const now = Date.now();
-  const { results } = await env.DB.prepare(`SELECT id FROM meta_job WHERE state IN ('queued', 'waiting', 'running') AND next_at <= ? AND lease < ? ORDER BY next_at LIMIT ?`).bind(now, now, limit).all();
+  // One job per ad account at a time: jobs of the same account share its hourly call limit.
+  const { results: due } = await env.DB.prepare(`SELECT id, account FROM meta_job WHERE state IN ('queued', 'waiting', 'running') AND next_at <= ? AND lease < ? ORDER BY next_at LIMIT 50`).bind(now, now).all();
+  if (!due.length) return { ran: 0 };
+  const { results: working } = await env.DB.prepare(`SELECT DISTINCT account FROM meta_job WHERE state IN ('queued', 'waiting', 'running') AND lease >= ?`).bind(now).all();
+  const taken = new Set(working.map(row => row.account)), results = [];
+  for (const row of due) {
+    if (results.length >= limit || taken.has(row.account)) continue;
+    taken.add(row.account);
+    results.push(row);
+  }
   if (!results.length) return { ran: 0 };
   const team = await metaTeamSession(env);
   if (!team) {

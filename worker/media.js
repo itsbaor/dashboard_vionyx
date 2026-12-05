@@ -427,6 +427,7 @@ async function metaGraphForm(token, path, fields, file) {
   const payload = await response.json().catch(() => ({}));
   const usage = metaUsage(response.headers);
   if (usage) metaLastUsage = usage;
+  await metaAccountNote(path, usage, [80000, 80003, 80004, 80014, 17, 613].includes(Number(payload.error?.code)));
   if (!response.ok || payload.error) {
     const error = payload.error || {};
     const message = String(error.message || '').replaceAll(token, '[redacted]').slice(0, 300);

@@ -126,13 +126,14 @@ let metaLastUsage = null, metaLogDb = null, metaLogReady = null;
 function metaUsage(headers) {
   const read = name => { try { return JSON.parse(headers.get(name) || 'null'); } catch { return null; } };
   const account = read('x-ad-account-usage'), business = read('x-business-use-case-usage'), app = read('x-app-usage');
-  const cases = business ? Object.values(business).flat().filter(Boolean) : [];
+  // Keyed by the object the limit belongs to: the ad account (its number) for ads_management.
+  const cases = business ? Object.entries(business).flatMap(([key, list]) => (Array.isArray(list) ? list : []).filter(Boolean).map(item => ({ ...item, key }))) : [];
   const regainMinutes = Math.max(0, ...cases.map(item => Number(item.estimated_time_to_regain_access) || 0));
   const usage = {
     tier: account?.ads_api_access_tier || '',
     account_pct: Number(account?.acc_id_util_pct) || 0,
     reset_seconds: Number(account?.reset_time_duration) || 0,
-    business: cases.map(item => ({ type: item.type, calls: item.call_count, cpu: item.total_cputime, time: item.total_time, regain_minutes: item.estimated_time_to_regain_access })),
+    business: cases.map(item => ({ key: item.key, type: item.type, calls: item.call_count, cpu: item.total_cputime, time: item.total_time, regain_minutes: item.estimated_time_to_regain_access, tier: item.ads_api_access_tier })),
     app: app ? { calls: app.call_count, cpu: app.total_cputime, time: app.total_time } : null,
     regain_seconds: regainMinutes * 60
   };
@@ -198,6 +199,56 @@ function metaThrottle(message, usage) {
   return error;
 }
 
+// Each ad account has an hourly call limit (ads_management: 300 + 40 per active ad while the app is in Meta's
+// development tier). Every answer says how much of it is used, so background jobs stop calling an account at
+// META_ACCOUNT_SOFT % and come back later: they wait instead of piling up rate-limit errors, which Meta also
+// counts against the app (the error rate decides the app's access tier). Shared by worker instances via D1.
+const META_ACCOUNT_SOFT = 85, META_ACCOUNT_PAUSE = 5 * 60000, META_ACCOUNT_BLOCKED = 10 * 60000;
+const metaAccountBusy = new Map();
+async function metaAccountMark(account, until, pct) {
+  const id = 'act_' + String(account).replace(/^act_/, '');
+  if ((metaAccountBusy.get(id)?.until || 0) >= until) return;
+  metaAccountBusy.set(id, { until, pct: Math.round(pct) });
+  if (!metaLogDb) return;
+  try {
+    await metaAppFlags();
+    await metaLogDb.prepare('INSERT OR REPLACE INTO meta_flags (key, value) VALUES (?, ?)').bind('busy:' + id, JSON.stringify({ until, pct: Math.round(pct) })).run();
+  } catch {}
+}
+async function metaAccountNote(path, usage, throttled = false) {
+  const now = Date.now(), own = /(?:^|\/)(act_\d+)/.exec(String(path))?.[1] || '';
+  const cases = (usage?.business || []).filter(item => !item.type || item.type === 'ads_management');
+  for (const item of cases) {
+    const key = /^\d{5,32}$/.test(String(item.key || '')) ? item.key : cases.length === 1 && own ? own : '';
+    if (!key) continue;
+    const pct = Math.max(Number(item.calls) || 0, Number(item.cpu) || 0, Number(item.time) || 0);
+    const regain = (Number(item.regain_minutes) || 0) * 60000;
+    if (regain > 0 || pct >= 100) await metaAccountMark(key, now + Math.max(regain, META_ACCOUNT_BLOCKED), pct);
+    else if (pct >= META_ACCOUNT_SOFT) await metaAccountMark(key, now + META_ACCOUNT_PAUSE, pct);
+  }
+  if (own && (usage?.account_pct || 0) >= META_ACCOUNT_SOFT) await metaAccountMark(own, now + META_ACCOUNT_PAUSE, usage.account_pct);
+  if (own && throttled) await metaAccountMark(own, now + Math.max(META_ACCOUNT_BLOCKED, (usage?.regain_seconds || 0) * 1000), 100);
+}
+/** Milliseconds until jobs may call this ad account (or anything, when the app itself is blocked) again. */
+function metaAccountWaitMs(account) {
+  const now = Date.now();
+  return Math.max(0, (metaAccountBusy.get(account)?.until || 0) - now, metaApp.blocked - now);
+}
+/** Same, after reading what other worker instances saw (D1). */
+async function metaAccountWait(account) {
+  if (metaLogDb) {
+    try {
+      await metaAppFlags();
+      const row = await metaLogDb.prepare('SELECT value FROM meta_flags WHERE key = ?').bind('busy:' + account).first();
+      const shared = row ? JSON.parse(row.value) : null;
+      if (shared?.until > (metaAccountBusy.get(account)?.until || 0)) metaAccountBusy.set(account, shared);
+    } catch {}
+    await metaAppState();
+  }
+  return metaAccountWaitMs(account);
+}
+function metaAccountPct(account) { return metaAccountBusy.get(account)?.pct ?? null; }
+
 async function metaGraph(token, path, { params = {}, body, timeout = 15000 } = {}) {
   const url = new URL(path, META_GRAPH);
   url.search = new URLSearchParams(params);
@@ -225,6 +276,7 @@ async function metaGraph(token, path, { params = {}, body, timeout = 15000 } = {
   if (usage) metaLastUsage = usage;
   if (usage?.app) await metaAppNote(usage.app.calls, payload.error?.code === 4 ? Date.now() + META_APP_BLOCK : 0);
   else if (payload.error?.code === 4) await metaAppNote(100, Date.now() + META_APP_BLOCK);
+  await metaAccountNote(path, usage, [80000, 80003, 80004, 80014, 17, 613].includes(Number(payload.error?.code)));
   if (!response.ok || payload.error || !Object.keys(payload).length) {
     const error = payload.error || {};
     const message = String(error.message || '').replaceAll(token, '[redacted]').slice(0, 300);
