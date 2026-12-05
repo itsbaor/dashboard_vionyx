@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
+import { createHmac } from 'node:crypto';
 
 const text = await readFile(new URL('../dist/server/index.js', import.meta.url), 'utf8');
 const worker = (await import('data:text/javascript;base64,' + Buffer.from(text).toString('base64'))).default;
@@ -356,6 +357,34 @@ assert.equal(extraUpdate.status, 200);
 assert.equal((await extraUpdate.json()).updated.status, 'PAUSED');
 assert.ok(bearers.length && bearers.every(item => item === extraToken));
 assert.equal(JSON.stringify([multiAccounts, multiOverview, multiIds]).includes(extraToken), false);
+
+// App Secret (META_APP_SECRET): every Graph call carries appsecret_proof = HMAC-SHA256(token, secret).
+// The other BM's token belongs to another app: Meta rejects its proof once, then it goes unsigned.
+const appSecret = 'fixture-app-secret-not-real';
+const proofOf = value => createHmac('sha256', appSecret).update(value).digest('hex');
+const plainFetch = globalThis.fetch, proofs = [];
+globalThis.fetch = async (resource, options = {}) => {
+  const url = new URL(resource), proof = url.searchParams.get('appsecret_proof'), bearer = options.headers.authorization.replace(/^Bearer /, '');
+  proofs.push([bearer, proof]);
+  if (proof && bearer === extraToken) return Response.json({ error: { code: 100, message: 'Invalid appsecret_proof provided in the API argument' } }, { status: 400 });
+  if (proof) assert.equal(proof, proofOf(bearer));
+  return plainFetch(resource, options);
+};
+const signedEnv = { ...multiEnv, META_APP_SECRET: appSecret };
+assert.equal((await call('/api/meta/source?account=' + account + '&id=100002', { cookies: dashboardCookie, environment: signedEnv })).status, 200);
+assert.ok(proofs.length && proofs.every(([bearer, proof]) => bearer === teamToken && proof === proofOf(teamToken)));
+proofs.length = 0;
+const signedUpdate = await call('/api/meta/update', { cookies: dashboardCookie, environment: signedEnv, data: { account: extraAccount, requestId: crypto.randomUUID(), type: 'campaign', id: '220000001', action: 'status', status: 'ACTIVE', confirm: true } });
+assert.equal(signedUpdate.status, 200);
+const extraProofs = proofs.filter(([bearer]) => bearer === extraToken).map(([, proof]) => Boolean(proof));
+assert.deepEqual([extraProofs[0], extraProofs.slice(1).every(signed => !signed), extraProofs.length > 1], [true, true, true]);
+// The check is for admins only and names tokens by their variable, never by value.
+assert.equal((await call('/api/meta/app-secret', { cookies: dashboardCookie, environment: signedEnv })).status, 403);
+const adminCookie = cookie(await call('/api/auth/login', { data: { email: env.DASHBOARD_ADMIN_EMAIL, password: env.DASHBOARD_ADMIN_PASSWORD } }));
+const secretCheck = await (await call('/api/meta/app-secret', { cookies: adminCookie, environment: signedEnv })).json();
+assert.deepEqual(secretCheck.tokens.map(row => [row.name, row.result]), [['META_MANAGE_TOKEN', 'signed: this app'], ['META_SPEND_TOKEN', 'signed: this app'], ['META_EXTRA_TOKENS #1', 'another app: sent unsigned']]);
+assert.equal(JSON.stringify(secretCheck).includes(appSecret) || JSON.stringify(secretCheck).includes(teamToken), false);
+globalThis.fetch = plainFetch;
 
 teamExpired = true;
 // The account list is served from the shared copy, so the expiry shows on the next live Meta call.

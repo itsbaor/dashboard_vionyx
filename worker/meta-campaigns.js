@@ -1,6 +1,62 @@
 const META_GRAPH = 'https://graph.facebook.com/v27.0/';
 const META_COOKIE = '__Secure-vionyx_meta';
 const META_AGE = 28800;
+// App Secret signing. With META_APP_SECRET set, every Graph call carries appsecret_proof =
+// HMAC-SHA256(token, App Secret). Once the app turns on "Require App Secret", a leaked token is
+// useless without the secret. A token issued by another app (another BM's) fails the proof:
+// it is remembered for the life of the worker and sent unsigned, so it keeps working.
+let metaAppSecret = '';
+const metaProofs = new Map(), metaForeign = new Set();
+function metaUseSecret(env) { metaAppSecret = String(env?.META_APP_SECRET || '').trim(); }
+async function metaProof(token) {
+  if (!metaAppSecret || !token || metaForeign.has(token)) return '';
+  const cached = metaProofs.get(token);
+  if (cached?.secret === metaAppSecret) return cached.proof;
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(metaAppSecret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const bytes = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(token)));
+  const proof = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+  if (metaProofs.size > 500) metaProofs.clear();
+  metaProofs.set(token, { secret: metaAppSecret, proof });
+  return proof;
+}
+const metaProofRejected = error => /appsecret_proof/i.test(String(error?.message || ''));
+// fetch() for graph.facebook.com: signs the call, and if Meta says the proof does not match this
+// token (another app's token), marks the token and sends the same call once more unsigned.
+async function metaFetch(token, url, init) {
+  const proof = await metaProof(token);
+  if (proof) url.searchParams.set('appsecret_proof', proof);
+  const response = await fetch(url, init);
+  if (!proof || response.ok) return response;
+  const payload = await response.clone().json().catch(() => ({}));
+  if (!metaProofRejected(payload.error)) return response;
+  metaForeign.add(token);
+  url.searchParams.delete('appsecret_proof');
+  return fetch(url, init);
+}
+// Which configured tokens the App Secret signs (this app) and which belong to another app.
+// Labels only: no token or secret ever leaves the worker.
+async function metaSecretCheck(env) {
+  metaUseSecret(env);
+  const tokens = [['META_MANAGE_TOKEN', env.META_MANAGE_TOKEN], ['META_SPEND_TOKEN', env.META_SPEND_TOKEN],
+    ...metaExtraTokens(env).map((token, index) => ['META_EXTRA_TOKENS #' + (index + 1), token])].filter(([, token]) => token);
+  const seen = new Map(), rows = [];
+  for (const [name, token] of tokens) {
+    if (seen.has(token)) { rows.push({ name, result: 'same token as ' + seen.get(token) }); continue; }
+    seen.set(token, name);
+    if (!metaAppSecret) { rows.push({ name, result: 'not signed: META_APP_SECRET is not set' }); continue; }
+    if (metaForeign.has(token)) { rows.push({ name, result: 'another app: sent unsigned' }); continue; }
+    const url = new URL('me', META_GRAPH);
+    url.searchParams.set('fields', 'id');
+    url.searchParams.set('appsecret_proof', await metaProof(token));
+    try {
+      const response = await fetch(url, { headers: { authorization: 'Bearer ' + token, accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(15000) });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok && metaProofRejected(payload.error)) metaForeign.add(token);
+      rows.push({ name, result: response.ok && payload.id ? 'signed: this app' : metaProofRejected(payload.error) ? 'another app: sent unsigned' : 'Meta error ' + (payload.error?.code || response.status) });
+    } catch { rows.push({ name, result: 'Meta unreachable' }); }
+  }
+  return { secret_set: Boolean(metaAppSecret), tokens: rows };
+}
 const metaEncoder = new TextEncoder();
 const metaError = (message, status = 400) => Object.assign(new Error(message), { status });
 const metaId = value => /^\d{5,32}$/.test(String(value ?? '')) ? String(value) : '';
@@ -134,7 +190,7 @@ async function metaGraph(token, path, { params = {}, body, timeout = 15000 } = {
   if (body) headers['content-type'] = 'application/x-www-form-urlencoded';
   let response;
   try {
-    response = await fetch(url, {
+    response = await metaFetch(token, url, {
       // Workers with older compatibility settings reject redirect: 'error'.
       method: body ? 'POST' : 'GET', headers, redirect: 'manual',
       body: body && new URLSearchParams(Object.entries(body).map(([key, value]) =>
@@ -175,7 +231,7 @@ async function metaGraphUpload(token, path, file) {
   body.append(file.type.startsWith('video/') ? 'source' : 'filename', new Blob([await file.arrayBuffer()], { type: file.type }), file.name || 'upload');
   let response;
   try {
-    response = await fetch(url, { method: 'POST', headers: { authorization: 'Bearer ' + token, accept: 'application/json' }, body, redirect: 'manual', signal: AbortSignal.timeout(60000) });
+    response = await metaFetch(token, url, { method: 'POST', headers: { authorization: 'Bearer ' + token, accept: 'application/json' }, body, redirect: 'manual', signal: AbortSignal.timeout(60000) });
   } catch {
     throw metaError('Could not upload this file to Meta. Check the asset in Ads Manager before retrying.', 502);
   }
@@ -969,6 +1025,10 @@ async function metaRoute(request, env, user) {
   const method = request.method;
   if (!['GET', 'POST'].includes(method)) return json({ error: 'Method not allowed.' }, 405);
   if (method === 'POST' && request.headers.get('origin') !== url.origin) return json({ error: 'Invalid request origin.' }, 403);
+  if (path === 'app-secret' && method === 'GET') {
+    if (user.role !== 'admin') return json({ error: 'Admins only.' }, 403);
+    return json(await metaSecretCheck(env));
+  }
   let team = null, current = '';
   metaLogDb = env.DB || null;
   try {

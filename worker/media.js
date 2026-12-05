@@ -419,7 +419,7 @@ async function metaGraphForm(token, path, fields, file) {
   if (file) body.append(...file);
   let response;
   try {
-    response = await fetch(new URL(path, META_GRAPH), { method: 'POST', headers: { authorization: 'Bearer ' + token, accept: 'application/json' }, body, redirect: 'manual', signal: AbortSignal.timeout(120000) });
+    response = await metaFetch(token, new URL(path, META_GRAPH), { method: 'POST', headers: { authorization: 'Bearer ' + token, accept: 'application/json' }, body, redirect: 'manual', signal: AbortSignal.timeout(120000) });
   } catch {
     throw metaError('Could not reach Meta while copying the video. Try again.', 502);
   }
