@@ -302,6 +302,14 @@ const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9,
   assert.equal((await get('2026-02-30')).status, 400);
   assert.equal((await get('2999-01-01')).status, 400);
   assert.equal((await get('nope')).status, 400);
+  // The dashboard period works the same way (one date range for the whole UA screen).
+  const ranged = await (await worker.fetch(new Request(`${origin}/api/ua-geo?period=custom&start=2026-11-20&end=2026-11-20&utc_offset=%2B07:00`, { headers: { cookie } }), env)).json();
+  assert.equal(adjustQueries.at(-1).date_period, '2026-11-20:2026-11-20');
+  assert.deepEqual(ranged.geo.rows, geo.rows);
+  assert.equal(ranged.geo.end, '2026-11-20');
+  await worker.fetch(new Request(`${origin}/api/ua-geo?period=custom&start=2026-11-14&end=2026-11-20&utc_offset=%2B07:00`, { headers: { cookie } }), env);
+  assert.equal(adjustQueries.at(-1).date_period, '2026-11-14:2026-11-20');
+  assert.equal((await worker.fetch(new Request(`${origin}/api/ua-geo?period=custom&start=2026-11-21&end=2026-11-20`, { headers: { cookie } }), env)).status, 400);
   const anonymous = await worker.fetch(new Request(`${origin}/api/ua-geo?date=2026-11-20`), env);
   assert.equal(anonymous.status, 401);
   console.log('country report: Meta spend split by Adjust cost share per country, totals match');
