@@ -130,7 +130,7 @@ async function authRoute(request,env,path){
 /* VIONYX_MEDIA */
 // Report responses are the same for every signed-in user, so they are cached at the edge per query.
 // Today's data refreshes every 5 minutes, yesterday's every 15, older days hourly; ?fresh=1 skips the cache.
-const EDGE_CACHE_VERSION='3';// bump when a cached report's shape changes
+const EDGE_CACHE_VERSION='4';// bump when a cached report's shape changes
 const EDGE_CACHED=new Set(['/api/data','/api/ua','/api/ua-today','/api/ua-date','/api/ua-geo','/api/admob/mediation']);
 function edgeTtl(url,off){
   const p=url.searchParams,today=dateInZone(0,off),yesterday=dateInZone(-1,off),period=p.get('period')||'7';

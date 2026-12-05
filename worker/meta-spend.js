@@ -460,7 +460,7 @@ function alignMetaSpend(rows, meta, offsetMinutes) {
     if (!covered.has(String(row.campaign_id))) continue;
     const day = isoDay(row.hour_start * 1000 + offsetMinutes * 60000);
     const key = day + '\0' + row.campaign_id;
-    const item = spendByKey.get(key) || { day, campaign_id: String(row.campaign_id), campaign_name: row.campaign_name, spend: 0, impressions: 0, clicks: 0 };
+    const item = spendByKey.get(key) || { day, account_id: row.account_id, campaign_id: String(row.campaign_id), campaign_name: row.campaign_name, spend: 0, impressions: 0, clicks: 0 };
     item.spend += Number(row.spend_usd);
     item.impressions += Number(row.impressions || 0);
     item.clicks += Number(row.clicks || 0);
@@ -479,6 +479,7 @@ function alignMetaSpend(rows, meta, offsetMinutes) {
     rowsByKey.get(key).push(row);
   }
   let replaced = 0, added = 0;
+  const excluded = new Map();
   for (const [key, item] of spendByKey) {
     const targets = rowsByKey.get(key);
     if (targets?.length) {
@@ -491,9 +492,19 @@ function alignMetaSpend(rows, meta, offsetMinutes) {
       continue;
     }
     const template = labelById.get(item.campaign_id);
+    // Adjust has no row for this campaign in the period (no attributed install). The app code in the campaign
+    // name ("V34 Money…", "vio_v046_…") says which app paid for it; campaigns with no code are other people's
+    // ads in shared ad accounts (shops, clinics…), so they are left out of cost and listed separately.
+    const code = template ? null : metaCampaignAppCode(item.campaign_name);
+    if (!template && !code) {
+      const gone = excluded.get(item.campaign_id) || { campaign_id: item.campaign_id, campaign_name: item.campaign_name || '', account_id: item.account_id, spend: 0 };
+      gone.spend += item.spend;
+      excluded.set(item.campaign_id, gone);
+      continue;
+    }
     rows.push({
       day: item.day,
-      app: template?.app ?? 'Unmapped Meta campaign',
+      app: template?.app ?? code,
       network: template?.network ?? 'Facebook (Meta spend)',
       campaign: template?.campaign ?? `${item.campaign_name} (${item.campaign_id})`,
       installs: 0, clicks: 0, impressions: 0, ad_revenue: 0,
@@ -502,7 +513,12 @@ function alignMetaSpend(rows, meta, offsetMinutes) {
     });
     added++;
   }
-  return { replaced, added, covered_campaigns: covered.size };
+  return { replaced, added, covered_campaigns: covered.size, excluded: [...excluded.values()].sort((a, b) => b.spend - a.spend) };
+}
+
+function metaCampaignAppCode(name) {
+  const match = String(name || '').match(/(?:^|[^a-z0-9])v\s?0*(\d{1,3})(?![0-9])/i);
+  return match && Number(match[1]) > 0 ? 'V' + match[1].padStart(3, '0') : null;
 }
 
 function metaSpendSummary(meta, alignment, offsetMinutes) {
@@ -512,7 +528,18 @@ function metaSpendSummary(meta, alignment, offsetMinutes) {
     accounts: meta.accounts.map(a => ({ id: a.id, name: a.name, timezone: a.timezone, currency: a.currency, failed: meta.failed?.has(a.id) || false })),
     synced_at: meta.syncedAt ? new Date(meta.syncedAt).toISOString() : null,
     covered_campaigns: alignment?.covered_campaigns || 0,
+    excluded: metaExcludedSummary(meta, alignment),
     warnings: meta.warnings || []
+  };
+}
+
+function metaExcludedSummary(meta, alignment) {
+  const list = alignment?.excluded || [];
+  const names = new Map((meta.accounts || []).map(a => [a.id, a.name]));
+  return {
+    spend: Math.round(list.reduce((sum, item) => sum + item.spend, 0) * 100) / 100,
+    count: list.length,
+    campaigns: list.slice(0, 150).map(item => ({ ...item, spend: Math.round(item.spend * 100) / 100, account_name: names.get(item.account_id) || item.account_id }))
   };
 }
 

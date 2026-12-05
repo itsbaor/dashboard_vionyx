@@ -27,7 +27,8 @@ const INSIGHTS = {
     { date_start: '2026-11-19', hour: 9, campaign_id: '111111', campaign_name: 'LA camp', spend: '7' },
     { date_start: '2026-11-20', hour: 8, campaign_id: '111111', campaign_name: 'LA camp', spend: '3' },
     { date_start: '2026-11-20', hour: 9, campaign_id: '111111', campaign_name: 'LA camp', spend: '100' },
-    { date_start: '2026-11-19', hour: 12, campaign_id: '333333', campaign_name: 'Meta only camp', spend: '2' },
+    { date_start: '2026-11-19', hour: 12, campaign_id: '333333', campaign_name: 'vio_v34 Meta only camp', spend: '2' },
+    { date_start: '2026-11-19', hour: 13, campaign_id: '555555', campaign_name: 'ÁO GIÓ NAM - Bản sao', spend: '6' },
     { date_start: '2026-11-19', hour: 10, campaign_id: '444444', campaign_name: 'Unnamed in Adjust', spend: '4' }
   ],
   act_100002: [
@@ -149,7 +150,12 @@ const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9,
   near(byId(adjust, '999999').spend, 5);
   assert.equal(byId(adjust, '999999').spend_source, 'adjust');
   near(byId(adjust, '333333').spend, 2);
-  assert.equal(byId(adjust, '333333').app, 'Unmapped Meta campaign');
+  // Not in Adjust: the app code in the name decides the app; no code = someone else's ad, not counted.
+  assert.equal(byId(adjust, '333333').app, 'V034');
+  assert.equal(byId(adjust, '555555'), undefined);
+  assert.equal(adjust.spend_alignment.excluded.count, 1);
+  near(adjust.spend_alignment.excluded.spend, 6);
+  assert.equal(adjust.spend_alignment.excluded.campaigns[0].campaign_name, 'ÁO GIÓ NAM - Bản sao');
   near(adjust.spend, 41);
   near(adjust.campaigns.find(c => c.campaign === '444444').spend, 4);
   console.log('live mode, UTC+7: Meta spend re-bucketed by hour');
@@ -224,7 +230,7 @@ const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9,
   near(byId(adjust, '111111').spend, 10);
   near(byId(adjust, '222222').spend, 20);
   const stored = db.raw.prepare('SELECT COUNT(*) AS n FROM meta_spend_hourly').get().n;
-  assert.equal(stored, 9);
+  assert.equal(stored, 10);
   const callsAfterBackfill = insightCalls;
   const again = await uaDate(worker, env, cookie, '2026-11-20', '+07:00', ctx);
   await Promise.all(pending);
