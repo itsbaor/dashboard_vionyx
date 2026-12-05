@@ -2474,5 +2474,21 @@
 {
 "en": "Revenue is the ad revenue Adjust attributes to each network, the same figure as the Day revenue column. Adjust does not see every app's ad revenue, so it is lower than AdMob revenue on the Overview and ROAS here reads lower.",
 "vi": "Doanh thu là doanh thu quảng cáo Adjust gán cho từng network, cùng số với cột Doanh thu ngày. Adjust không thấy hết doanh thu quảng cáo của mọi app nên số này thấp hơn doanh thu AdMob ở Tổng quan, và ROAS ở đây cũng thấp hơn."
+},
+{
+"re": "^Show (d+) in this ad account$",
+"vi": "Xem $1 video/ảnh trong tài khoản quảng cáo này"
+},
+{
+"re": "^Show (d+) in the team library$",
+"vi": "Xem $1 video/ảnh trong thư viện chung"
+},
+{
+"en": "Nothing matches this search in the team library.",
+"vi": "Thư viện chung không có file nào khớp."
+},
+{
+"en": "Nothing matches this search in this ad account.",
+"vi": "Tài khoản quảng cáo này không có file nào khớp."
 }
 ]

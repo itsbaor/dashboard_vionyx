@@ -701,10 +701,23 @@ const metaPanel = (() => {
       empty.className = 'meta-media-empty';
       empty.textContent = !current() ? 'Select an ad account first.'
         : libraryError && fromLibrary ? libraryError
-        : total ? 'Nothing matches this search.'
+        : total ? 'Nothing matches this search in ' + (fromLibrary ? 'the team library.' : 'this ad account.')
         : fromLibrary ? `The team library has no ${kind === 'video' ? 'videos' : 'images'} yet. Upload some above.`
         : `No ${kind === 'video' ? 'videos' : 'images'} in this ad account yet.`;
       grid.append(empty);
+      // The search may match files in the other tab: say how many and offer to switch, so a fresh upload
+      // never looks lost while "This ad account" is open (and the other way round).
+      const elsewhere = !current() || !query ? 0 : fromLibrary
+        ? [...mediaSelect().options].filter(option => option.value && matches(option.text, option.value)).length
+        : libRows().filter(row => matches(row.name, row.id)).length;
+      if (elsewhere) {
+        const jump = document.createElement('button');
+        jump.type = 'button';
+        jump.className = 'btn meta-media-jump';
+        jump.textContent = `Show ${elsewhere} in ${fromLibrary ? 'this ad account' : 'the team library'}`;
+        jump.onclick = () => { mediaSource = fromLibrary ? 'account' : 'library'; localStorage.setItem('vionyx_media_source', mediaSource); renderMedia(); };
+        empty.append(document.createElement('br'), jump);
+      }
     }
     mediaCount();
   }
@@ -2038,8 +2051,8 @@ const metaPanel = (() => {
         option.selected = true;
         if (kind === 'video') mediaInfo.set('video:' + value, { ...mediaInfo.get('video:' + value), ...(ad.thumb && { thumb: ad.thumb }), ready: true });
       }
+      // Shown for this copy only: the tab the user picks by hand stays the default for later visits.
       mediaSource = 'account';
-      localStorage.setItem('vionyx_media_source', mediaSource);
     }
     conditionalFields();
     loadingNode = false;
