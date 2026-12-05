@@ -558,7 +558,7 @@ async function metaFlag(key) {
 }
 // refresh (the Refresh button) reads Meta again unless the shared list is under 2 minutes old: new access granted
 // in Business Manager shows up at once.
-async function metaAllAccounts(token, refresh = false) {
+async function metaAllAccounts(token, refresh = false, fallback = true) {
   return metaCached(await metaKeyed(token, 'accounts'), 600000, async () => {
     const key = 'accounts:' + await metaTeamKey(token);
     const stored = await metaFlag(key);
@@ -576,6 +576,7 @@ async function metaAllAccounts(token, refresh = false) {
       return rows;
     } catch (error) {
       if (stored?.rows?.length) return stored.rows;
+      if (!fallback) throw error;
       const known = metaLogDb ? await metaLogDb.prepare('SELECT account_id, account_name, account_tz, currency FROM meta_spend_sync').all().then(result => result.results || []).catch(() => []) : [];
       if (known.length) return known.map(row => ({ id: String(row.account_id).startsWith('act_') ? String(row.account_id) : 'act_' + row.account_id, name: row.account_name || '', account_status: 1, currency: row.currency || 'USD', timezone_name: row.account_tz || '' }));
       throw error;
@@ -616,9 +617,9 @@ function metaIdRequests(found, byId) {
   }
   return { urls, owners };
 }
-async function metaOverview(env, token, params) {
+async function metaOverview(env, token, params, listed = null) {
   const refresh = params.get('fresh') === '1';
-  const all = await metaAllAccounts(token, refresh);
+  const all = listed || await metaAllAccounts(token, refresh);
   const accounts = all.filter(account => Number(account.account_status) === 1);
   const byId = new Map(accounts.map(account => [account.id, account])), allById = new Map(all.map(account => [account.id, account]));
   // A campaign in a disabled, unpaid or closed ad account is reachable but cannot run: say so instead of "no access".
@@ -632,8 +633,10 @@ async function metaOverview(env, token, params) {
     const { urls, owners } = metaIdRequests(found, byId);
     // Campaigns the spend sync never saw (its token reads fewer accounts) are read one by one.
     const known = new Set(found.map(row => String(row.campaign_id)));
-    for (const [id, until] of metaNoAccess) if (until < Date.now() || refresh) metaNoAccess.delete(id);
-    const direct = ids.filter(id => !known.has(id) && !metaNoAccess.has(id)).slice(0, 100);
+    // "No access" is remembered per token: another Business Manager's token may still reach the campaign.
+    const scope = await metaKeyed(token, 'none') + ':';
+    for (const [key, until] of metaNoAccess) if (until < Date.now() || refresh) metaNoAccess.delete(key);
+    const direct = ids.filter(id => !known.has(id) && !metaNoAccess.has(scope + id)).slice(0, 100);
     const answers = await metaBatch(token, [...urls, ...direct.map(id => `${id}?fields=${encodeURIComponent(META_OVERVIEW_FIELDS)}`)], true);
     const rows = answers.flatMap((answer, index) => index < urls.length
       ? (answer.data || []).map(item => metaOverviewRow(item, owners[index]))
@@ -643,9 +646,9 @@ async function metaOverview(env, token, params) {
     answers.forEach((answer, index) => { const account = index >= urls.length && answer.node && allById.get('act_' + answer.node.account_id); if (account && !byId.has(account.id)) blocked.push(blockedRow(String(answer.node.id), account)); });
     const blockedIds = new Set(blocked.map(item => item.id));
     // Only IDs actually asked count as unreachable; the rest are asked on a later call.
-    const asked = new Set([...known, ...direct, ...ids.filter(id => metaNoAccess.has(id))]);
+    const asked = new Set([...known, ...direct, ...ids.filter(id => metaNoAccess.has(scope + id))]);
     const missing = ids.filter(id => asked.has(id) && !blockedIds.has(id) && !rows.some(row => row.id === id));
-    for (const id of missing) metaNoAccess.set(id, Date.now() + 1800000);
+    for (const id of missing) metaNoAccess.set(scope + id, Date.now() + 1800000);
     return { rows, missing, blocked };
   }
   const fresh = params.get('fresh') === '1';
@@ -904,6 +907,59 @@ async function metaTeamKey(token) {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('vionyx-team:' + token)));
   return [...digest.slice(0, 16)].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
+// Ad accounts of another Business Manager that cannot be shared with ours are reached with that BM's own
+// system-user token (secret META_EXTRA_TOKENS, comma-separated). Each ad account uses the first token that lists
+// it, the main one first; an extra token Meta refuses lists nothing and breaks nothing.
+function metaExtraTokens(env, main = '') {
+  return [...new Set(String(env.META_EXTRA_TOKENS || '').split(/[\s,]+/).filter(token => token.length >= 40 && token !== main))];
+}
+async function metaTokenAccounts(env, session, refresh = false) {
+  const tokens = session?.shared ? [session.token, ...metaExtraTokens(env, session.token)] : [session.token];
+  const lists = await Promise.all(tokens.map((token, index) => index ? metaAllAccounts(token, refresh, false).catch(() => []) : metaAllAccounts(token, refresh)));
+  const seen = new Set();
+  return tokens.map((token, index) => {
+    const rows = lists[index].filter(row => !seen.has(row.id));
+    for (const row of rows) seen.add(row.id);
+    return { token, rows };
+  });
+}
+async function metaTokenFor(env, session, account) {
+  if (!session?.shared || !/^act_\d{5,32}$/.test(account || '') || !metaExtraTokens(env, session.token).length) return session.token;
+  const groups = await metaTokenAccounts(env, session).catch(() => []);
+  return groups.find(group => group.rows.some(row => row.id === account))?.token || session.token;
+}
+// The Campaigns screen across every token: live lists side by side; looked-up IDs one token after another, each
+// asked only for what the earlier ones could not reach.
+async function metaOverviewAll(env, session, params) {
+  const groups = await metaTokenAccounts(env, session, params.get('fresh') === '1');
+  if (groups.length === 1) return metaOverview(env, groups[0].token, params, groups[0].rows);
+  if (params.get('ids')) {
+    const rows = [], blocked = [];
+    let missing = null;
+    for (const [index, group] of groups.entries()) {
+      if (missing && !missing.length) break;
+      const next = new URLSearchParams(params);
+      if (missing) next.set('ids', missing.join(','));
+      const part = index ? await metaOverview(env, group.token, next, group.rows).catch(() => null) : await metaOverview(env, group.token, next, group.rows);
+      if (!part) continue;
+      rows.push(...part.rows);
+      blocked.push(...part.blocked);
+      missing = part.missing;
+    }
+    return { rows, missing: missing || [], blocked };
+  }
+  const parts = await Promise.all(groups.map((group, index) => {
+    const part = metaOverview(env, group.token, params, group.rows);
+    return index ? part.catch(error => ({ rows: [], accounts: 0, failed: [{ account: '', name: 'Other Business Manager', error: String(error.message || error).slice(0, 200) }], generated_at: new Date().toISOString() })) : part;
+  }));
+  const seen = new Set();
+  return {
+    rows: parts.flatMap(part => part.rows).filter(row => !seen.has(row.id) && seen.add(row.id)),
+    accounts: parts.reduce((sum, part) => sum + (part.accounts || 0), 0),
+    failed: parts.flatMap(part => part.failed || []),
+    generated_at: parts.map(part => part.generated_at).sort()[0]
+  };
+}
 
 const META_EDIT_FIELDS = ['name', 'budget', 'bid', 'start', 'end', 'countries', 'ageMin', 'ageMax', 'gender', 'creativeId'];
 
@@ -913,7 +969,7 @@ async function metaRoute(request, env, user) {
   const method = request.method;
   if (!['GET', 'POST'].includes(method)) return json({ error: 'Method not allowed.' }, 405);
   if (method === 'POST' && request.headers.get('origin') !== url.origin) return json({ error: 'Invalid request origin.' }, 403);
-  let team = null;
+  let team = null, current = '';
   metaLogDb = env.DB || null;
   try {
     team = await metaTeamSession(env);
@@ -941,11 +997,14 @@ async function metaRoute(request, env, user) {
       return json({ connected: Boolean(session), shared: Boolean(team), name: session?.name || '', team_error: team ? '' : metaTeamCache?.error || '', app_usage: metaAppPublic() });
     }
     if (!session) return json({ error: 'Connect your Meta account first.' }, 401);
-    const token = session.token;
+    let token = session.token;
+    // Requests for one ad account go out with the token of the Business Manager that holds it.
+    const route = async account => { token = current = await metaTokenFor(env, session, account); return token; };
     // Read-only check of the rate limits for one ad account, plus the recent Meta errors.
     if (path === 'limits' && method === 'GET') {
       const account = String(url.searchParams.get('account') || '');
       if (!/^act_\d{5,32}$/.test(account)) throw metaError('Choose an ad account.');
+      await route(account);
       metaLastUsage = null;
       const [app] = await Promise.all([
         metaGraph(token, 'app', { params: { fields: 'id,name' } }).catch(error => ({ error: error.message })),
@@ -959,7 +1018,7 @@ async function metaRoute(request, env, user) {
       if (declared > 52 * 1024 * 1024) throw metaError('Upload is over the 50 MB per-file limit.', 413);
       const data = await request.formData();
       const account = String(data.get('account') || '');
-      await metaAccount(token, account);
+      await metaAccount(await route(account), account);
       const file = data.get('file');
       if (!(file instanceof File) || !file.size || file.size > 50 * 1024 * 1024) throw metaError('Choose a file up to 50 MB.');
       const isImage = ['image/jpeg', 'image/png'].includes(file.type);
@@ -976,15 +1035,15 @@ async function metaRoute(request, env, user) {
     }
     const after = url.searchParams.get('after') || '';
     if (after.length > 1500) throw metaError('Invalid page cursor.');
-    if (path === 'accounts' && method === 'GET') return json(after ? { rows: [], next: '' } : { rows: await metaAllAccounts(token), next: '' });
+    if (path === 'accounts' && method === 'GET') return json(after ? { rows: [], next: '' } : { rows: (await metaTokenAccounts(env, session)).flatMap(group => group.rows), next: '' });
     if (path === 'pages' && method === 'GET') {
       // The ad account's own list first: it counts against the account's limit, not the app's small hourly one.
       const account = String(url.searchParams.get('account') || ''), refresh = url.searchParams.get('refresh') === '1';
       if (after) return json({ rows: [], next: '' });
-      if (/^act_\d{5,32}$/.test(account)) return json({ rows: await metaAccountPages(token, account, refresh), next: '' });
+      if (/^act_\d{5,32}$/.test(account)) return json({ rows: await metaAccountPages(await route(account), account, refresh), next: '' });
       return json({ rows: await metaTokenPages(token, refresh), next: '' });
     }
-    if (path === 'overview' && method === 'GET') return json(await metaOverview(env, token, url.searchParams));
+    if (path === 'overview' && method === 'GET') return json(await metaOverviewAll(env, session, url.searchParams));
     if (path === 'locales' && method === 'GET') {
       const rows = await metaCached('locales', 86400000, async () => {
         const data = await metaGraph(token, 'search', { params: { type: 'adlocale', q: '', limit: 1000 } });
@@ -995,7 +1054,8 @@ async function metaRoute(request, env, user) {
     }
     const input = method === 'POST' ? await metaBody(request) : {};
     const account = String(input.account || url.searchParams.get('account') || '');
-    await metaAccount(token, account);
+    await metaAccount(await route(account), account);
+    const routed = token === session.token ? session : { ...session, token };
     if (method === 'GET') {
       if (path === 'campaigns') {
         const page = await metaEdge(token, account + '/campaigns', META_FIELDS.campaign, after);
@@ -1032,7 +1092,7 @@ async function metaRoute(request, env, user) {
     if (method === 'POST' && path === 'push') return json(await metaPush(env, token, account, input, url.origin));
     if (method === 'POST' && path === 'create') {
       const result = await metaRunOnce(session, input.requestId, async () => {
-        const outcome = await metaCreate(session, account, input);
+        const outcome = await metaCreate(routed, account, input);
         await metaOverviewForget(token);
         if (outcome.created?.campaign) {
           await metaLog(env, user, {
@@ -1046,7 +1106,7 @@ async function metaRoute(request, env, user) {
     }
     if (method === 'POST' && path === 'update') {
       return json(await metaRunOnce(session, input.requestId, async () => {
-        const outcome = await metaUpdate(session, account, input);
+        const outcome = await metaUpdate(routed, account, input);
         await metaOverviewForget(token);
         await metaLog(env, user, {
           action: input.action === 'status' ? (input.status === 'ACTIVE' ? 'turn_on' : 'turn_off') : 'edit',
@@ -1060,6 +1120,9 @@ async function metaRoute(request, env, user) {
     return json({ error: 'Not found.' }, 404);
   } catch (error) {
     const status = error.status || 502;
+    if (team && status === 401 && current && current !== team.token) {
+      return json({ error: "The Meta token of the other Business Manager that holds this ad account is no longer valid. Ask an admin to replace it." }, 503);
+    }
     if (team && status === 401) {
       metaTeamCache = null;
       if (env.DB) await env.DB.prepare('DELETE FROM meta_team_check WHERE key = ?').bind(await metaTeamKey(team.token)).run().catch(() => {});

@@ -27,16 +27,37 @@ let rejectCreative = false;
 const batchCalls = [];
 let identityFailure;
 let teamExpired = false, teamThrottled = false;
+// A second Business Manager whose ad account cannot be shared with ours: only its own token reaches it.
+const extraToken = 'extra-bm-token-for-local-mock-only-1234567890123456';
+const extraAccount = 'act_200001';
+const extraCampaign = { id: '220000001', name: 'Other BM live', status: 'ACTIVE', effective_status: 'ACTIVE', daily_budget: '1000', account_id: '200001', objective: 'OUTCOME_APP_PROMOTION', adsets: { data: [] } };
+function extraFixture(path, options) {
+  if (path === 'me/adaccounts') return success({ data: [{ id: extraAccount, name: 'Other BM account', currency: 'USD', account_status: 1 }, { id: account, name: 'Fixture account', currency: 'VND', account_status: 1 }] });
+  if (options.method === 'POST' && path === '') {
+    const batch = JSON.parse(Object.fromEntries(options.body).batch);
+    return success(batch.map(item => {
+      const edge = new URL(item.relative_url, 'https://graph.facebook.com/v27.0/').pathname.replace(/^\/v\d+\.\d+\//, '');
+      if (edge === extraAccount + '/campaigns') return { code: 200, body: JSON.stringify({ data: [extraCampaign] }) };
+      if (edge === '220000002') return { code: 200, body: JSON.stringify({ ...extraCampaign, id: '220000002', name: 'Other BM paused', status: 'PAUSED', effective_status: 'PAUSED' }) };
+      return { code: 400, body: JSON.stringify({ error: { message: 'No access' } }) };
+    }));
+  }
+  if (path === extraAccount) return success({ id: extraAccount, currency: 'USD', account_status: 1 });
+  if (path === '220000001' && options.method === 'POST') { Object.assign(extraCampaign, Object.fromEntries(options.body)); extraCampaign.effective_status = extraCampaign.status; return success({ success: true }); }
+  if (path === '220000001') return success(extraCampaign);
+  throw new Error('Unexpected extra-token path ' + path);
+}
 
 globalThis.fetch = async (resource, options = {}) => {
   const url = new URL(resource);
   assert.equal(url.hostname, 'graph.facebook.com');
   assert.equal(url.searchParams.has('access_token'), false);
   const bearer = options.headers.authorization.replace(/^Bearer /, '');
-  assert.ok([token, teamToken, readOnlyToken].includes(bearer));
+  assert.ok([token, teamToken, readOnlyToken, extraToken].includes(bearer));
   bearers.push(bearer);
   assert.equal(options.redirect, 'manual');
   const path = url.pathname.replace(/^\/v\d+\.\d+\//, '');
+  if (bearer === extraToken) return extraFixture(path, options);
   if (bearer === teamToken && teamExpired) return expiredToken();
   if (bearer === teamToken && teamThrottled) return Response.json({ error: { code: 4, message: 'Application request limit reached' } }, { status: 400 });
   if (bearer !== token && path === 'me') return success({ id: '200002', name: 'Fixture system user' });
@@ -318,6 +339,23 @@ assert.deepEqual(namedEvents.filter(event => event.path.endsWith('/ads')).map(ev
 const source = await (await call('/api/meta/source?account=' + account + '&id=100002', { cookies })).json();
 assert.equal(source.campaign.id, '100002');
 assert.deepEqual(source.ads, []);
+
+// Another Business Manager's token (META_EXTRA_TOKENS): its ad accounts join the list, its campaigns join the
+// Campaigns screen, and every request for them goes out with that token.
+const multiEnv = { ...teamEnv, META_EXTRA_TOKENS: extraToken + ', too-short' };
+const multiAccounts = await (await call('/api/meta/accounts', { cookies: dashboardCookie, environment: multiEnv })).json();
+assert.deepEqual(multiAccounts.rows.map(row => row.id), [account, 'act_100009', 'act_100008', extraAccount]);
+const multiOverview = await (await call('/api/meta/overview', { cookies: dashboardCookie, environment: multiEnv })).json();
+assert.deepEqual(multiOverview.rows.map(row => [row.id, row.account]), [['120000001', account], ['220000001', extraAccount]]);
+assert.equal(multiOverview.accounts, 3);
+const multiIds = await (await call('/api/meta/overview?ids=220000002,123456780', { cookies: dashboardCookie, environment: multiEnv })).json();
+assert.deepEqual([multiIds.rows.map(row => row.id), multiIds.missing], [['220000002'], ['123456780']]);
+bearers.length = 0;
+const extraUpdate = await call('/api/meta/update', { cookies: dashboardCookie, environment: multiEnv, data: { account: extraAccount, requestId: crypto.randomUUID(), type: 'campaign', id: '220000001', action: 'status', status: 'PAUSED', confirm: true } });
+assert.equal(extraUpdate.status, 200);
+assert.equal((await extraUpdate.json()).updated.status, 'PAUSED');
+assert.ok(bearers.length && bearers.every(item => item === extraToken));
+assert.equal(JSON.stringify([multiAccounts, multiOverview, multiIds]).includes(extraToken), false);
 
 teamExpired = true;
 // The account list is served from the shared copy, so the expiry shows on the next live Meta call.

@@ -362,7 +362,7 @@ async function jobTick(env, limit = 4) {
     const job = await env.DB.prepare('SELECT * FROM meta_job WHERE id = ?').bind(id).first();
     if (!job || !JOB_ACTIVE.includes(job.state)) return;
     ran++;
-    await jobRun(env, team.token, job, deadline).catch(async error => {
+    await jobRun(env, await metaTokenFor(env, team, job.account), job, deadline).catch(async error => {
       console.warn('Job tick error', JSON.stringify({ id, message: String(error?.message || error).slice(0, 200) }));
       await env.DB.prepare('UPDATE meta_job SET lease = 0, next_at = ? WHERE id = ?').bind(Date.now() + 60000, id).run().catch(() => {});
     });
@@ -435,14 +435,14 @@ async function metaJobsRoute(request, env, user) {
         const key = String(campaign?.key || index);
         let spec;
         try { spec = jobSpec(campaign); } catch (error) { return { key, ok: false, issues: [error.message] }; }
-        const issues = await jobReadiness(team.token, spec, memo);
+        const issues = await jobReadiness(await metaTokenFor(env, team, spec.account), spec, memo);
         return { key, ok: !issues.length, issues: [...issues], busy: issues.busy, spec };
       });
       const failed = results.filter(item => !item.ok);
       if (input.dryRun || failed.length) {
         return json({ ok: !failed.length, results: results.map(({ spec, ...rest }) => rest) }, failed.length && !input.dryRun ? 400 : 200);
       }
-      const accounts = await metaAllAccounts(team.token).catch(() => []);
+      const accounts = await metaTokenAccounts(env, team).then(groups => groups.flatMap(group => group.rows)).catch(() => []);
       const batch = crypto.randomUUID(), now = Date.now();
       const rows = results.map(item => ({ id: crypto.randomUUID(), key: item.key, spec: item.spec }));
       await env.DB.batch(rows.map(({ id, spec }) => env.DB.prepare(`INSERT INTO meta_job (id, batch, created_by, account, account_name, name, origin, spec, progress, state, step, note, log, attempts, next_at, lease, created_at, updated_at)
@@ -480,16 +480,17 @@ async function metaJobsRoute(request, env, user) {
       if (String(input.campaign || '') !== campaign) throw metaError('Confirm the campaign ID to delete.', 400);
       const team = await metaTeamSession(env);
       if (!team) throw metaError('Deleting needs the team Meta token. Ask an admin to set it.', 503);
-      const found = await metaGraph(team.token, campaign, { params: { fields: 'id,account_id' } });
+      const token = await metaTokenFor(env, team, row.account);
+      const found = await metaGraph(token, campaign, { params: { fields: 'id,account_id' } });
       if ('act_' + found.account_id !== row.account) throw metaError('This campaign is not in the ad account of this job.', 409);
-      await metaGraph(team.token, campaign, { body: { status: 'DELETED' } });
+      await metaGraph(token, campaign, { body: { status: 'DELETED' } });
       const log = jobParse(row.log, []);
       log.push({ at: Date.now(), step: 'deleted', ok: true, message: `Campaign ${campaign} deleted on Meta by ${user.email} (its ad sets and ads with it).` });
       await env.DB.prepare('UPDATE meta_job SET note = ?, progress = ?, log = ?, updated_at = ? WHERE id = ?')
         .bind('Deleted on Meta', JSON.stringify({ ...progress, deleted: Date.now() }), JSON.stringify(log.slice(-300)), Date.now(), row.id).run();
       await metaLog(env, user, { action: 'delete', account: row.account, type: 'campaign', id: campaign, campaign, detail: { name: row.name.slice(0, 200), job: row.id } });
       metaOverviewCache.clear();
-      await metaOverviewForget(team.token);
+      await metaOverviewForget(token);
       return json({ ok: true });
     }
     if (method === 'POST' && path === 'remove') {

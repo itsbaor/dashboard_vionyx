@@ -168,6 +168,7 @@ function normalizeAccountId(value) {
   return /^\d{5,32}$/.test(digits) ? 'act_' + digits : '';
 }
 
+const metaSpendTokens = new Map();
 async function metaSpendAccounts(env) {
   if (metaSpendAccountsCache && metaSpendAccountsCache.expiresAt > Date.now()) return metaSpendAccountsCache.accounts;
   const token = env.META_SPEND_TOKEN;
@@ -192,6 +193,27 @@ async function metaSpendAccounts(env) {
       timezone: String(account.timezone_name),
       currency: String(account.currency || 'USD').toUpperCase()
     }));
+  // Ad accounts of other Business Managers come with their own token (META_EXTRA_TOKENS); the token is kept
+  // here, never on the account rows the API returns.
+  metaSpendTokens.clear();
+  const seen = new Set(accounts.map(account => account.id));
+  for (const extra of metaExtraTokens(env, token)) {
+    try {
+      let after = '', rows = [];
+      do {
+        const page = await metaEdge(extra, 'me/adaccounts', fields, after);
+        rows.push(...page.rows);
+        after = page.next;
+      } while (after && rows.length < 500);
+      for (const account of rows) {
+        const id = normalizeAccountId(account.id);
+        if (!id || !account.timezone_name || seen.has(id)) continue;
+        seen.add(id);
+        metaSpendTokens.set(id, extra);
+        accounts.push({ id, name: String(account.name || account.id), timezone: String(account.timezone_name), currency: String(account.currency || 'USD').toUpperCase() });
+      }
+    } catch {}
+  }
   metaSpendAccountsCache = { accounts, expiresAt: Date.now() + META_SPEND_ACCOUNTS_TTL_MS };
   return accounts;
 }
@@ -212,7 +234,7 @@ async function metaSpendFetchAccount(env, account, since, until, rates) {
         limit: 500
       };
       if (after) params.after = after;
-      const page = await metaGraph(env.META_SPEND_TOKEN, account.id + '/insights', { params });
+      const page = await metaGraph(metaSpendTokens.get(account.id) || env.META_SPEND_TOKEN, account.id + '/insights', { params });
       for (const row of page.data || []) {
         const hour = Number.parseInt(String(row[META_SPEND_BREAKDOWN] || ''), 10);
         const campaignId = metaId(row.campaign_id);
