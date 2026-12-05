@@ -2318,5 +2318,9 @@
 {
 "en": "Nothing found",
 "vi": "Không tìm thấy"
+},
+{
+"re": "^Meta is rate-limiting (the ad account|\\d+ ad accounts) right now, so part of the check was skipped\\. You can still create: the server waits for Meta and creates the campaigns? as soon as the limit lifts\\.$",
+"vi": "Meta đang tạm giới hạn ad account, nên một phần bước kiểm tra được bỏ qua. Bạn vẫn tạo được: server sẽ chờ Meta và tự tạo camp ngay khi hết giới hạn."
 }
 ]

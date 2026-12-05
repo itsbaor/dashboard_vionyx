@@ -538,21 +538,46 @@ async function metaCached(key, ttl, load, fresh = false) {
     metaOverviewCache.set(key, { value, until: Date.now() + ttl });
     return value;
   } catch (error) {
-    if (hit?.value) metaOverviewCache.set(key, hit); else metaOverviewCache.delete(key);
+    // Meta busy or rate-limited: keep serving the last answer rather than failing the whole screen.
+    if (hit?.value) { metaOverviewCache.set(key, { value: hit.value, until: Date.now() + 60000 }); return hit.value; }
+    metaOverviewCache.delete(key);
     throw error;
   }
 }
+// The token's ad accounts. Meta refuses the whole me/adaccounts list (#80004) while any one account is
+// rate-limited, so the list must not depend on a live call: the last good list is shared through D1 (fresh for
+// 30 minutes across all worker instances), and when Meta refuses and nothing is stored, the accounts the spend
+// sync knows stand in.
+async function metaFlag(key) {
+  if (!metaLogDb) return null;
+  try {
+    await metaAppFlags();
+    const row = await metaLogDb.prepare('SELECT value FROM meta_flags WHERE key = ?').bind(key).first();
+    return row ? JSON.parse(row.value) : null;
+  } catch { return null; }
+}
 async function metaAllAccounts(token) {
-  return metaCached(await metaKeyed(token, 'accounts'), 1800000, async () => {
-    const rows = [];
-    let after = '';
-    for (let page = 0; page < 20; page++) {
-      const batch = await metaEdge(token, 'me/adaccounts', 'id,name,account_status,currency,timezone_name', after);
-      rows.push(...batch.rows);
-      if (!batch.next || batch.next === after) break;
-      after = batch.next;
+  return metaCached(await metaKeyed(token, 'accounts'), 600000, async () => {
+    const key = 'accounts:' + await metaTeamKey(token);
+    const stored = await metaFlag(key);
+    if (stored?.rows?.length && Date.now() - stored.at < 1800000) return stored.rows;
+    try {
+      const rows = [];
+      let after = '';
+      for (let page = 0; page < 20; page++) {
+        const batch = await metaEdge(token, 'me/adaccounts', 'id,name,account_status,currency,timezone_name', after);
+        rows.push(...batch.rows);
+        if (!batch.next || batch.next === after) break;
+        after = batch.next;
+      }
+      if (metaLogDb && rows.length) await metaLogDb.prepare('INSERT OR REPLACE INTO meta_flags (key, value) VALUES (?, ?)').bind(key, JSON.stringify({ at: Date.now(), rows })).run().catch(() => {});
+      return rows;
+    } catch (error) {
+      if (stored?.rows?.length) return stored.rows;
+      const known = metaLogDb ? await metaLogDb.prepare('SELECT account_id, account_name, account_tz, currency FROM meta_spend_sync').all().then(result => result.results || []).catch(() => []) : [];
+      if (known.length) return known.map(row => ({ id: String(row.account_id).startsWith('act_') ? String(row.account_id) : 'act_' + row.account_id, name: row.account_name || '', account_status: 1, currency: row.currency || 'USD', timezone_name: row.account_tz || '' }));
+      throw error;
     }
-    return rows;
   });
 }
 async function metaBatch(token, urls, nodes = false) {
@@ -614,7 +639,30 @@ async function metaOverview(env, token, params) {
     return { rows, missing };
   }
   const fresh = params.get('fresh') === '1';
-  return metaCached(await metaKeyed(token, 'overview'), 180000, async () => {
+  const edge = typeof caches !== 'undefined' ? caches.default : null;
+  const edgeKey = edge && new Request('https://meta-cache.vionyx.internal/overview/' + await metaKeyed(token, 'overview'));
+  const edgeHit = edge ? await edge.match(edgeKey).then(response => response && response.json()).catch(() => null) : null;
+  const age = edgeHit ? Date.now() - Date.parse(edgeHit.generated_at) : Infinity;
+  if (age < (fresh ? 60000 : 300000)) return edgeHit;
+  let value;
+  try {
+    value = await metaOverviewLoad(env, token, accounts, byId, fresh);
+  } catch (error) {
+    if (edgeHit) return edgeHit;
+    throw error;
+  }
+  // Kept 30 minutes so a busy Meta still gets the last answer; it counts as current for 5 minutes.
+  if (edge && value.rows.length) await edge.put(edgeKey, new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json', 'cache-control': 'max-age=1800' } })).catch(() => {});
+  return value;
+}
+// After a change on Meta the next overview must be read again, in this instance and at the edge.
+async function metaOverviewForget(token) {
+  const key = await metaKeyed(token, 'overview');
+  metaOverviewCache.delete(key);
+  if (typeof caches !== 'undefined') await caches.default.delete(new Request('https://meta-cache.vionyx.internal/overview/' + key)).catch(() => {});
+}
+function metaOverviewLoad(env, token, accounts, byId, fresh) {
+  return metaKeyed(token, 'overview').then(key => metaCached(key, 300000, async () => {
     const live = encodeURIComponent(JSON.stringify(META_LIVE_STATUSES));
     // Campaigns made on the dashboard in the last 7 days are listed too: they start paused, and the UA
     // turns them on from the Campaigns screen.
@@ -629,7 +677,7 @@ async function metaOverview(env, token, params) {
       else for (const item of answer.data) rows.set(String(item.id), metaOverviewRow(item, account));
     });
     return { rows: [...rows.values()], accounts: accounts.length, failed, generated_at: new Date().toISOString() };
-  }, fresh);
+  }, fresh));
 }
 // Everything needed to copy a campaign into the create form: the first ad set's setup and each ad's creative.
 async function metaSource(token, account, id) {
@@ -918,7 +966,7 @@ async function metaRoute(request, env, user) {
     }
     const after = url.searchParams.get('after') || '';
     if (after.length > 1500) throw metaError('Invalid page cursor.');
-    if (path === 'accounts' && method === 'GET') return json(await metaEdge(token, 'me/adaccounts', 'id,name,account_status,currency,timezone_name', after));
+    if (path === 'accounts' && method === 'GET') return json(after ? { rows: [], next: '' } : { rows: await metaAllAccounts(token), next: '' });
     if (path === 'pages' && method === 'GET') {
       // The ad account's own list first: it counts against the account's limit, not the app's small hourly one.
       const account = String(url.searchParams.get('account') || ''), refresh = url.searchParams.get('refresh') === '1';
@@ -975,7 +1023,7 @@ async function metaRoute(request, env, user) {
     if (method === 'POST' && path === 'create') {
       const result = await metaRunOnce(session, input.requestId, async () => {
         const outcome = await metaCreate(session, account, input);
-        metaOverviewCache.delete(await metaKeyed(token, 'overview'));
+        await metaOverviewForget(token);
         if (outcome.created?.campaign) {
           await metaLog(env, user, {
             action: 'create', account, type: 'campaign', id: outcome.created.campaign, campaign: outcome.created.campaign,
@@ -989,7 +1037,7 @@ async function metaRoute(request, env, user) {
     if (method === 'POST' && path === 'update') {
       return json(await metaRunOnce(session, input.requestId, async () => {
         const outcome = await metaUpdate(session, account, input);
-        metaOverviewCache.delete(await metaKeyed(token, 'overview'));
+        await metaOverviewForget(token);
         await metaLog(env, user, {
           action: input.action === 'status' ? (input.status === 'ACTIVE' ? 'turn_on' : 'turn_off') : 'edit',
           account, type: input.type, id: input.id,

@@ -119,11 +119,15 @@ function jobMediaInput(input, ids, media = []) {
 
 // Readiness of one campaign in its ad account, read before anything is created: the account is active, the
 // app can be advertised from it, and the Page can be used. Answers are shared within one submit.
+// Problems that block a campaign. A rate limit (429) is not one: the job is queued and the server waits for
+// Meta, so those are returned apart in issues.busy.
 async function jobReadiness(token, spec, memo) {
-  const issues = [];
+  const issues = [], busy = [];
+  issues.busy = busy;
+  const note = (error, text) => (error?.status === 429 ? busy : issues).push(text);
   const once = (key, load) => { if (!memo.has(key)) memo.set(key, load().then(value => ({ value }), error => ({ error }))); return memo.get(key); };
   const account = await once('account:' + spec.account, () => metaAccount(token, spec.account));
-  if (account.error) return [account.error.message];
+  if (account.error) { note(account.error, account.error.message); return issues; }
   const first = spec.adsets[0].input;
   const apps = await once('apps:' + spec.account, async () => {
     const rows = [];
@@ -136,15 +140,15 @@ async function jobReadiness(token, spec, memo) {
     }
     return rows;
   });
-  if (apps.error) issues.push('Could not list the apps of this ad account: ' + apps.error.message);
+  if (apps.error) note(apps.error, 'Could not list the apps of this ad account: ' + apps.error.message);
   else if (!apps.value.includes(String(first.appId))) issues.push(`App ${first.appId} cannot be advertised from this ad account. Add the ad account to the app in Meta, or pick another account.`);
   const pageIds = new Set(spec.adsets.filter(set => set.input.media !== 'existing').map(set => String(set.input.pageId)));
   if (pageIds.size) {
     const pages = await once('pages:' + spec.account, () => metaPromotePages(token, spec.account));
-    if (pages.error) issues.push('Could not list the Pages of this ad account: ' + pages.error.message);
+    if (pages.error) note(pages.error, 'Could not list the Pages of this ad account: ' + pages.error.message);
     else for (const pageId of pageIds) {
       const page = await once(`page:${spec.account}:${pageId}`, () => metaPageCheck(token, spec.account, pageId, pages.value));
-      if (page.error) issues.push(`Page ${pageId}: ${page.error.message}`);
+      if (page.error) note(page.error, `Page ${pageId}: ${page.error.message}`);
     }
   }
   return issues;
@@ -315,6 +319,7 @@ async function jobRun(env, token, job, deadline) {
       detail: { name: job.name.slice(0, 200), ads, adsets: job.progress.created.adsets.length, job: job.id }
     });
     metaOverviewCache.clear();
+    await metaOverviewForget(token);
   } catch (error) {
     if (error.wait) {
       // Waiting for Meta or for more time: not a failure, no attempt used.
@@ -431,7 +436,7 @@ async function metaJobsRoute(request, env, user) {
         let spec;
         try { spec = jobSpec(campaign); } catch (error) { return { key, ok: false, issues: [error.message] }; }
         const issues = await jobReadiness(team.token, spec, memo);
-        return { key, ok: !issues.length, issues, spec };
+        return { key, ok: !issues.length, issues: [...issues], busy: issues.busy, spec };
       });
       const failed = results.filter(item => !item.ok);
       if (input.dryRun || failed.length) {
@@ -484,6 +489,7 @@ async function metaJobsRoute(request, env, user) {
         .bind('Deleted on Meta', JSON.stringify({ ...progress, deleted: Date.now() }), JSON.stringify(log.slice(-300)), Date.now(), row.id).run();
       await metaLog(env, user, { action: 'delete', account: row.account, type: 'campaign', id: campaign, campaign, detail: { name: row.name.slice(0, 200), job: row.id } });
       metaOverviewCache.clear();
+      await metaOverviewForget(team.token);
       return json({ ok: true });
     }
     if (method === 'POST' && path === 'remove') {

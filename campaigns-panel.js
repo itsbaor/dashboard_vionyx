@@ -240,11 +240,13 @@ const campaignsPanel = (() => {
   function rowHtml(row) {
     const meta = row.meta, canAct = Boolean(meta);
     const hasSets = meta && meta.adsets.length > 0;
-    const sub = [row.app && row.app + (appName(row.app) ? ' · ' + appName(row.app) : ''), row.owner, meta ? meta.account_name : '', row.id].filter(Boolean).join(' · ');
+    // Two short lines under the name: app and UA, then ad account and campaign ID.
+    const sub = [row.app && row.app + (appName(row.app) ? ' · ' + appName(row.app) : ''), row.owner].filter(Boolean).join(' · ');
+    const where = [meta ? meta.account_name : '', row.id].filter(Boolean).join(' · ');
     const profitClass = row.profit > 0 ? 'cmp-pos' : row.profit < 0 ? 'cmp-neg' : '';
     let html = `<tr class="cmp-row" data-path="${esc(row.key)}" data-key="${esc(row.key)}">
 <td class="cmp-check">${canAct ? `<input type="checkbox" data-pick="${esc(row.key)}"${picked.has(row.key) ? ' checked' : ''} aria-label="Select ${esc(row.name)}">` : ''}</td>
-<td class="cmp-name"><div class="cmp-name-line">${hasSets ? `<button type="button" class="cmp-expand" data-expand="${esc(row.key)}" aria-expanded="${expanded.has(row.key)}" title="Ad sets">${expanded.has(row.key) ? '▾' : '▸'}</button>` : ''}<span class="cmp-name-text">${esc(row.name)}</span>${row.network !== 'Meta' ? `<span class="cmp-net">${esc(row.network)}</span>` : ''}</div><span class="cmp-meta">${esc(sub)}</span></td>
+<td class="cmp-name"><div class="cmp-name-line">${hasSets ? `<button type="button" class="cmp-expand" data-expand="${esc(row.key)}" aria-expanded="${expanded.has(row.key)}" title="Ad sets">${expanded.has(row.key) ? '▾' : '▸'}</button>` : ''}<span class="cmp-name-text">${esc(row.name)}</span>${row.network !== 'Meta' ? `<span class="cmp-net">${esc(row.network)}</span>` : ''}</div>${sub ? `<span class="cmp-meta" title="${esc(sub)}">${esc(sub)}</span>` : ''}${where ? `<span class="cmp-meta cmp-where" title="${esc(where)}">${esc(where)}</span>` : ''}</td>
 <td>${meta ? switchHtml('campaign', meta, row.key) : `<span class="cmp-muted"${noAccess.has(row.id) ? ' title="The team Meta token cannot reach this ad account. Share it with the system user in Business Manager."' : ''}>${row.network === 'Meta' ? (metaState === 'loading' ? 'Loading…' : noAccess.has(row.id) ? 'No access' : metaError ? '—' : 'Not found') : 'View only'}</span>`}</td>
 <td class="right">${campaignBudget(row)}</td>
 <td class="right">${money(row.spend)}</td><td class="right">${compact(row.installs)}</td><td class="right">${row.installs ? money(row.cpi) : '—'}</td>

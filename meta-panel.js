@@ -1621,8 +1621,10 @@ const metaPanel = (() => {
     setSubmitting(true, 'Checking…');
     message(`Checking ${list.length} campaign${list.length === 1 ? '' : 's'} with Meta…`, false, 'create-result');
     try {
-      if (ready.length) await sendJobs(ready, true);
+      const sent = ready.length ? await sendJobs(ready, true) : null;
       const failed = list.filter(c => issues[c.id]).length;
+      const busy = (sent?.data.results || []).filter(result => result.busy?.length).length;
+      if (!failed && busy) return message(`Meta is rate-limiting ${busy === 1 ? 'the ad account' : busy + ' ad accounts'} right now, so part of the check was skipped. You can still create: the server waits for Meta and creates the campaign${busy === 1 ? '' : 's'} as soon as the limit lifts.`, false, 'create-result');
       message(failed ? `${failed} of ${list.length} campaign${list.length === 1 ? '' : 's'} need${failed === 1 ? 's' : ''} a fix (marked ⚠ in the tree). Click one to see why.` : `All ${list.length} campaign${list.length === 1 ? '' : 's'} passed the check: ad account active, app and Page usable on Meta, settings valid. Nothing was created; Meta checks each item again (validate_only) right before creating it.`, Boolean(failed), 'create-result');
     } catch (error) { message(error.message, true, 'create-result'); }
     finally { setSubmitting(false); showLevel(level()); }

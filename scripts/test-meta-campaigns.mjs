@@ -320,7 +320,8 @@ assert.equal(source.campaign.id, '100002');
 assert.deepEqual(source.ads, []);
 
 teamExpired = true;
-const expired = await call('/api/meta/accounts', { cookies: dashboardCookie, environment: teamEnv });
+// The account list is served from the shared copy, so the expiry shows on the next live Meta call.
+const expired = await call('/api/meta/source?account=' + account + '&id=100002', { cookies: dashboardCookie, environment: teamEnv });
 assert.equal(expired.status, 503);
 const expiredText = await expired.text();
 assert.match(expiredText, /team Meta token is no longer valid/);
