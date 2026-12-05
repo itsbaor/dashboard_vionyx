@@ -71,12 +71,17 @@ async function adjustRows(env,period,specificDate=null,detail=false,startDate,en
   return {period:`${start} – ${end}`,utc_offset:formatUtcOffset(off),installs:Math.round(installs),paid_installs:Math.round(paid),spend:Math.round(spend*100)/100,ecpi:paid?spend/paid:0,clicks:Math.round(clicks),impressions:Math.round(impressions),ctr:impressions?clicks/impressions:0,daily:[...daily.values()].sort((a,b)=>a.day.localeCompare(b.day)),app_daily:[...appDaily.values()].sort((a,b)=>a.app.localeCompare(b.app)||a.day.localeCompare(b.day)),networks:outnet,apps:[...apps.values()].sort((a,b)=>b.spend-a.spend),campaigns:[...campaigns.values()].sort((a,b)=>a.day.localeCompare(b.day)||b.spend-a.spend),spend_alignment:metaSpendSummary(meta,alignment,off),warnings:payload.warnings||[],app_count:apps.size};
 }
 function geoNetwork(value){const text=String(value??'Unknown'),low=text.toLowerCase();return low.includes('organic')?'Organic':isMetaNetwork(low)?'Meta':low.includes('google')?'Google Ads':text}
+const ADJUST_D0_METRIC='ad_revenue_d0';
 async function adjustGeo(env,date,end,off,ctx){
   if(!env.ADJUST_API_TOKEN)throw new Error('Adjust runtime token is not configured');
   const q=new URLSearchParams({date_period:`${date}:${end}`,dimensions:'day,app,network,campaign,country_code,country',metrics:'installs,clicks,impressions,network_cost,ad_revenue',utc_offset:formatUtcOffset(off),currency:'USD',ad_spend_mode:'network',os_names:'android',format_dates:'false'});
-  const [payload,meta]=await Promise.all([
+  // Rev D0: ad revenue on install day of the users who installed on each day (Adjust cohort), next to the
+  // day revenue (every user, retention included). A separate call, so the report still works if it fails.
+  const cq=new URLSearchParams(q);cq.set('metrics',ADJUST_D0_METRIC);cq.set('cohort_maturity','immature');
+  const [payload,meta,cohort]=await Promise.all([
     apiJson(`https://automate.adjust.com/reports-service/report?${q}`,{authorization:`Bearer ${env.ADJUST_API_TOKEN}`}),
-    metaSpendSafe(env,ctx,dayStartUtcMs(date,off),dayStartUtcMs(shiftDay(end,1),off))
+    metaSpendSafe(env,ctx,dayStartUtcMs(date,off),dayStartUtcMs(shiftDay(end,1),off)),
+    fetch(`https://automate.adjust.com/reports-service/report?${cq}`,{headers:{accept:'application/json',authorization:`Bearer ${env.ADJUST_API_TOKEN}`}}).then(async res=>res.ok?{rows:(await res.json()).rows||[]}:{error:`Adjust HTTP ${res.status}: ${(await res.text()).slice(0,300)}`}).catch(e=>({error:String(e.message||e).slice(0,300)}))
   ]);
   const rows=payload.rows||[];
   const alignment=['stored','live'].includes(meta.status)?alignMetaSpend(rows,meta,off):null;
@@ -90,11 +95,19 @@ async function adjustGeo(env,date,end,off,ctx){
     g.installs+=Number(r.installs||0);g.clicks+=Number(r.clicks||0);g.impressions+=Number(r.impressions||0);g.spend+=Number(r.network_cost||0);g.ad_revenue+=Number(r.ad_revenue||0);
     if(r.spend_source==='meta_hourly')g.spend_source='meta_hourly';
   }
+  for(const r of cohort.rows||[]){
+    const app=adjustAppCode(r.app),campaign=String(r.campaign||'Unassigned'),network=geoNetwork(r.network);
+    let code=String(r.country_code||'').trim().toUpperCase();if(!/^[A-Z]{2}$/.test(code)||code==='ZZ')code='';
+    const key=[app,network,campaign,code].join('\0');
+    let g=out.get(key);
+    if(!g){g={app,network,campaign,country_code:code,country:code?String(r.country||code):'Unknown',installs:0,clicks:0,impressions:0,spend:0,ad_revenue:0,spend_source:'adjust'};out.set(key,g)}
+    g.rev_d0=(g.rev_d0||0)+Number(r[ADJUST_D0_METRIC]||0);
+  }
   const apps=[],campaigns=[],appIndex=new Map(),campaignIndex=new Map(),countries={};
   const index=(list,map,value)=>{let i=map.get(value);if(i===undefined){i=list.length;list.push(value);map.set(value,i)}return i};
   const round=n=>Math.round(n*10000)/10000;
-  const packed=[...out.values()].filter(g=>g.installs||g.clicks||g.impressions||g.spend||g.ad_revenue).map(g=>{if(g.country_code)countries[g.country_code]=g.country;return [index(apps,appIndex,g.app),g.network,index(campaigns,campaignIndex,g.campaign),g.country_code,g.installs,g.clicks,g.impressions,round(g.spend),round(g.ad_revenue),g.spend_source==='meta_hourly'?1:0]});
-  return {date,start:date,end,utc_offset:formatUtcOffset(off),columns:['app','network','campaign','country_code','installs','clicks','impressions','spend','ad_revenue','meta_hourly'],apps,campaigns,countries,rows:packed,spend_alignment:metaSpendSummary(meta,alignment,off),warnings:payload.warnings||[]};
+  const packed=[...out.values()].filter(g=>g.installs||g.clicks||g.impressions||g.spend||g.ad_revenue||g.rev_d0).map(g=>{if(g.country_code)countries[g.country_code]=g.country;return [index(apps,appIndex,g.app),g.network,index(campaigns,campaignIndex,g.campaign),g.country_code,g.installs,g.clicks,g.impressions,round(g.spend),round(g.ad_revenue),g.spend_source==='meta_hourly'?1:0,round(g.rev_d0||0)]});
+  return {date,start:date,end,utc_offset:formatUtcOffset(off),columns:['app','network','campaign','country_code','installs','clicks','impressions','spend','ad_revenue','meta_hourly','rev_d0'],rev_d0:cohort.error?{available:false,error:cohort.error}:{available:true,metric:ADJUST_D0_METRIC},apps,campaigns,countries,rows:packed,spend_alignment:metaSpendSummary(meta,alignment,off),warnings:payload.warnings||[]};
 }
 // AdMob app ID -> store package (linkedAppInfo.appStoreId), so the dashboard can match the UA roster by the
 // package in its Play link instead of by app name (names in the roster and in AdMob often differ).
@@ -130,7 +143,7 @@ async function authRoute(request,env,path){
 /* VIONYX_MEDIA */
 // Report responses are the same for every signed-in user, so they are cached at the edge per query.
 // Today's data refreshes every 5 minutes, yesterday's every 15, older days hourly; ?fresh=1 skips the cache.
-const EDGE_CACHE_VERSION='5';// bump when a cached report's shape changes
+const EDGE_CACHE_VERSION='6';// bump when a cached report's shape changes
 const EDGE_CACHED=new Set(['/api/data','/api/ua','/api/ua-today','/api/ua-date','/api/ua-geo','/api/admob/mediation']);
 function edgeTtl(url,off){
   const p=url.searchParams,today=dateInZone(0,off),yesterday=dateInZone(-1,off),period=p.get('period')||'7';

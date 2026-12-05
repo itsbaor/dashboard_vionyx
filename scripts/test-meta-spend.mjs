@@ -56,7 +56,7 @@ const ADJUST_GEO_ROWS = [
   { day: '2026-11-20', app: 'V019_drama', network: 'Organic', campaign: 'Organic', country_code: 'zz', country: 'Unknown', installs: '50', network_cost: '0', ad_revenue: '9', clicks: '0', impressions: '0' }
 ];
 
-let adjustQueries = [], insightCalls = 0, fxCalls = 0, fxUp = true;
+let adjustQueries = [], cohortQueries = [], cohortDown = false, insightCalls = 0, fxCalls = 0, fxUp = true;
 globalThis.fetch = async resource => {
   const url = new URL(resource);
   if (url.pathname.endsWith('/currencies/usd.min.json')) {
@@ -64,6 +64,11 @@ globalThis.fetch = async resource => {
     return fxUp ? Response.json({ date: '2026-11-20', usd: { vnd: 25000, eur: 0.9 } }) : new Response('down', { status: 503 });
   }
   if (url.hostname === 'automate.adjust.com') {
+    if (url.searchParams.get('metrics') === 'ad_revenue_d0') {
+      cohortQueries.push(Object.fromEntries(url.searchParams));
+      if (cohortDown) return new Response('{"detail":"bad metric"}', { status: 400 });
+      return Response.json({ rows: ADJUST_GEO_ROWS.map(row => ({ ...row, ad_revenue_d0: String(Number(row.ad_revenue || 0) / 2) })) });
+    }
     adjustQueries.push(Object.fromEntries(url.searchParams));
     const source = url.searchParams.get('dimensions').includes('country_code') ? ADJUST_GEO_ROWS : ADJUST_ROWS;
     return Response.json({ rows: source.map(row => ({ ...row })) });
@@ -310,6 +315,17 @@ const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9,
   await worker.fetch(new Request(`${origin}/api/ua-geo?period=custom&start=2026-11-14&end=2026-11-20&utc_offset=%2B07:00`, { headers: { cookie } }), env);
   assert.equal(adjustQueries.at(-1).date_period, '2026-11-14:2026-11-20');
   assert.equal((await worker.fetch(new Request(`${origin}/api/ua-geo?period=custom&start=2026-11-21&end=2026-11-20`, { headers: { cookie } }), env)).status, 400);
+  // Rev D0 comes from a second (cohort) Adjust call with the same rows; if it fails the report still loads.
+  assert.equal(cohortQueries.at(-1).cohort_maturity, 'immature');
+  assert.equal(geo.columns.at(-1), 'rev_d0');
+  assert.equal(geo.rev_d0.available, true);
+  close(rows.reduce((sum, r) => sum + r.rev_d0, 0), 29);
+  cohortDown = true;
+  const down = await (await worker.fetch(new Request(`${origin}/api/ua-geo?period=custom&start=2026-11-19&end=2026-11-20&utc_offset=%2B07:00`, { headers: { cookie } }), env)).json();
+  cohortDown = false;
+  assert.equal(down.geo.rev_d0.available, false);
+  assert.match(down.geo.rev_d0.error, /400/);
+  assert.ok(down.geo.rows.length > 0);
   const anonymous = await worker.fetch(new Request(`${origin}/api/ua-geo?date=2026-11-20`), env);
   assert.equal(anonymous.status, 401);
   console.log('country report: Meta spend split by Adjust cost share per country, totals match');
