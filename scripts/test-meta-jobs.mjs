@@ -49,8 +49,10 @@ globalThis.fetch = async (resource, options = {}) => {
       return Response.json(validate ? { success: true } : { id: String(++nextId) });
     }
     if (path === account + '/adcreatives' || path === account + '/ads') return Response.json({ id: String(++nextId) });
+    if (path === '600001' && body.status === 'DELETED') return Response.json({ success: true });
     throw new Error('Unexpected POST ' + path);
   }
+  if (path === '600001') return Response.json({ id: '600001', account_id: account.slice(4) });
   if (path === 'me') return Response.json({ id: '200002', name: 'Fixture system user' });
   if (path === 'me/permissions') return Response.json({ data: [{ permission: 'ads_management', status: 'granted' }] });
   if (path === 'me/adaccounts') return Response.json({ data: [{ id: account, name: 'Fixture account', account_status: 1, currency: 'USD' }, { id: other, name: 'Other', account_status: 1, currency: 'USD' }] });
@@ -157,6 +159,15 @@ const creatives = posts.filter(item => item.path === account + '/adcreatives').m
 assert.ok(creatives.every(item => item.image_url === 'https://example.test/t.jpg'));
 assert.ok(job.log.some(entry => /validate_only/.test(entry.message)));
 assert.ok(job.log.some(entry => entry.step === 'done'));
+
+// Delete on Meta: only with the campaign ID confirmed, once, and the job remembers it.
+assert.equal((await call('/api/meta-jobs/delete-campaign', member, { id: jobId, campaign: '999' })).status, 400);
+assert.equal((await call('/api/meta-jobs/delete-campaign', member, { id: jobId, campaign: '600001' })).status, 200);
+assert.equal(posts.filter(item => item.path === '600001' && item.body.status === 'DELETED').length, 1);
+job = (await call('/api/meta-jobs/item?id=' + jobId, member)).data.job;
+assert.equal(job.deleted, true);
+assert.equal(job.note, 'Deleted on Meta');
+assert.equal((await call('/api/meta-jobs/delete-campaign', member, { id: jobId, campaign: '600001' })).status, 409);
 
 // A failed ad set: the job stops with the reason; a retry continues without creating the campaign again.
 posts.length = 0;

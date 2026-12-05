@@ -1755,13 +1755,14 @@ const metaPanel = (() => {
     get('jobs-count').textContent = jobs.length;
     get('jobs-body').innerHTML = jobs.map(job => {
       const ads = job.adsets.reduce((sum, set) => sum + set.ads, 0);
-      const link = job.campaign ? 'https://www.facebook.com/adsmanager/manage/campaigns?' + new URLSearchParams({ act: job.account.slice(4), selected_campaign_ids: job.campaign }) : '';
+      const link = job.campaign && !job.deleted ? 'https://www.facebook.com/adsmanager/manage/campaigns?' + new URLSearchParams({ act: job.account.slice(4), selected_campaign_ids: job.campaign }) : '';
       const actions = [
         `<button type="button" data-ja="log" aria-expanded="${openLogs.has(job.id)}">Log</button>`,
         ['failed', 'canceled'].includes(job.state) ? '<button type="button" data-ja="retry" title="Continue from the step that stopped">Retry</button>' : '',
         ['queued', 'waiting'].includes(job.state) ? '<button type="button" data-ja="cancel">Cancel</button>' : '',
         link ? `<a class="btn" href="${esc(link)}" target="_blank" rel="noopener noreferrer" title="Open in Ads Manager">↗</a>` : '',
         '<button type="button" data-ja="copy" title="Put an editable copy in the builder">Edit a copy</button>',
+        job.campaign && !job.deleted && !ACTIVE_JOB.includes(job.state) ? '<button type="button" data-ja="delete-campaign" class="mj-danger" title="Delete this campaign on Meta">Delete on Meta</button>' : '',
         ACTIVE_JOB.includes(job.state) ? '' : '<button type="button" data-ja="remove" title="Remove from this list">×</button>'
       ].join('');
       return `<tr data-job="${esc(job.id)}"><td class="mj-name">${esc(job.name)}<small>${job.campaign ? 'Campaign ' + esc(job.campaign) : ''}${jobScope === 'all' ? ' · ' + esc(job.created_by) : ''}</small></td>`
@@ -1806,6 +1807,14 @@ const metaPanel = (() => {
       await loadNode();
       get('builder-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
       return say(`Copied “${job?.name || draft.data.name}” into the builder.`);
+    }
+    if (action === 'delete-campaign') {
+      if (!await confirmDialog({ title: 'Delete this campaign on Meta?', rows: [['Campaign', `<b>${esc(job?.name || '')}</b>`], ['Campaign ID', esc(job?.campaign || '')], ['Ad account', esc(job?.account_name || job?.account || '')]], warn: 'Its ad sets and ads are deleted with it. This cannot be undone.', confirmText: 'Delete on Meta', tone: 'danger' })) return;
+      const response = await fetch('/api/meta-jobs/delete-campaign', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, campaign: job?.campaign }) });
+      const data = await response.json().catch(() => ({}));
+      say(response.ok ? `Deleted “${job?.name}” on Meta.` : data.error || 'Could not delete the campaign.');
+      if (response.ok && typeof campaignsPanel !== 'undefined') campaignsPanel.stale?.();
+      return loadJobs();
     }
     if (action === 'cancel' && !await confirmDialog({ title: 'Cancel this job?', rows: [['Campaign', `<b>${esc(job?.name || '')}</b>`]], intro: 'Nothing more is created for it. What Meta already has stays (check Ads Manager).', confirmText: 'Cancel job', tone: 'danger' })) return;
     const response = await fetch('/api/meta-jobs/' + action, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) });

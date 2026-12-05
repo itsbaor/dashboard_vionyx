@@ -384,7 +384,7 @@ function jobPublic(row, full = false) {
   return {
     id: row.id, batch: row.batch, account: row.account, account_name: row.account_name || '', name: row.name, created_by: row.created_by,
     state: row.state, step: row.step, note: row.note, attempts: row.attempts, next_at: row.next_at, created_at: row.created_at, updated_at: row.updated_at,
-    campaign: created.campaign || '', adsets: created.adsets.map(set => ({ id: set.id, ads: set.ads.filter(Boolean).length })),
+    campaign: created.campaign || '', deleted: Boolean(progress.deleted), adsets: created.adsets.map(set => ({ id: set.id, ads: set.ads.filter(Boolean).length })),
     media: progress.media ? { done: progress.media.flat().filter(item => item?.id).length, total: progress.media.flat().length } : null,
     log: full ? log : log.slice(-3), ...(spec && { spec })
   };
@@ -460,6 +460,30 @@ async function metaJobsRoute(request, env, user) {
         const changed = await env.DB.prepare("UPDATE meta_job SET state = 'canceled', note = 'Canceled', log = ?, updated_at = ? WHERE id = ? AND lease < ? AND state IN ('queued', 'waiting')").bind(JSON.stringify(log.slice(-300)), Date.now(), row.id, Date.now()).run();
         if (jobChanges(changed) !== 1) throw metaError('This job is working on Meta right now. Cancel it in a moment.', 409);
       }
+      return json({ ok: true });
+    }
+    // Deletes on Meta the campaign a job created (its ad sets and ads go with it). Only campaigns this dashboard
+    // created, only by their creator or an admin; the request must say the campaign ID it confirms.
+    if (method === 'POST' && path === 'delete-campaign') {
+      const input = await jobBody(request, 2000);
+      const row = await jobOwned(env, user, input.id);
+      if (JOB_ACTIVE.includes(row.state)) throw metaError('Cancel the job before deleting its campaign.', 409);
+      const progress = jobParse(row.progress, {});
+      const campaign = String(progress.created?.campaign || '');
+      if (!campaign) throw metaError('This job did not create a campaign on Meta.', 409);
+      if (progress.deleted) throw metaError('This campaign was already deleted on Meta.', 409);
+      if (String(input.campaign || '') !== campaign) throw metaError('Confirm the campaign ID to delete.', 400);
+      const team = await metaTeamSession(env);
+      if (!team) throw metaError('Deleting needs the team Meta token. Ask an admin to set it.', 503);
+      const found = await metaGraph(team.token, campaign, { params: { fields: 'id,account_id' } });
+      if ('act_' + found.account_id !== row.account) throw metaError('This campaign is not in the ad account of this job.', 409);
+      await metaGraph(team.token, campaign, { body: { status: 'DELETED' } });
+      const log = jobParse(row.log, []);
+      log.push({ at: Date.now(), step: 'deleted', ok: true, message: `Campaign ${campaign} deleted on Meta by ${user.email} (its ad sets and ads with it).` });
+      await env.DB.prepare('UPDATE meta_job SET note = ?, progress = ?, log = ?, updated_at = ? WHERE id = ?')
+        .bind('Deleted on Meta', JSON.stringify({ ...progress, deleted: Date.now() }), JSON.stringify(log.slice(-300)), Date.now(), row.id).run();
+      await metaLog(env, user, { action: 'delete', account: row.account, type: 'campaign', id: campaign, campaign, detail: { name: row.name.slice(0, 200), job: row.id } });
+      metaOverviewCache.clear();
       return json({ ok: true });
     }
     if (method === 'POST' && path === 'remove') {
