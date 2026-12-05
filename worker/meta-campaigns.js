@@ -556,11 +556,13 @@ async function metaFlag(key) {
     return row ? JSON.parse(row.value) : null;
   } catch { return null; }
 }
-async function metaAllAccounts(token) {
+// refresh (the Refresh button) reads Meta again unless the shared list is under 2 minutes old: new access granted
+// in Business Manager shows up at once.
+async function metaAllAccounts(token, refresh = false) {
   return metaCached(await metaKeyed(token, 'accounts'), 600000, async () => {
     const key = 'accounts:' + await metaTeamKey(token);
     const stored = await metaFlag(key);
-    if (stored?.rows?.length && Date.now() - stored.at < 1800000) return stored.rows;
+    if (stored?.rows?.length && Date.now() - stored.at < (refresh ? 120000 : 1800000)) return stored.rows;
     try {
       const rows = [];
       let after = '';
@@ -578,7 +580,7 @@ async function metaAllAccounts(token) {
       if (known.length) return known.map(row => ({ id: String(row.account_id).startsWith('act_') ? String(row.account_id) : 'act_' + row.account_id, name: row.account_name || '', account_status: 1, currency: row.currency || 'USD', timezone_name: row.account_tz || '' }));
       throw error;
     }
-  });
+  }, refresh);
 }
 async function metaBatch(token, urls, nodes = false) {
   const chunks = [];
@@ -615,8 +617,12 @@ function metaIdRequests(found, byId) {
   return { urls, owners };
 }
 async function metaOverview(env, token, params) {
-  const accounts = (await metaAllAccounts(token)).filter(account => Number(account.account_status) === 1);
-  const byId = new Map(accounts.map(account => [account.id, account]));
+  const refresh = params.get('fresh') === '1';
+  const all = await metaAllAccounts(token, refresh);
+  const accounts = all.filter(account => Number(account.account_status) === 1);
+  const byId = new Map(accounts.map(account => [account.id, account])), allById = new Map(all.map(account => [account.id, account]));
+  // A campaign in a disabled, unpaid or closed ad account is reachable but cannot run: say so instead of "no access".
+  const blockedRow = (id, account) => ({ id, account: account.id, account_name: account.name || account.id, account_status: Number(account.account_status) });
   const ids = [...new Set(String(params.get('ids') || '').split(','))].map(metaId).filter(Boolean).slice(0, 300);
   if (ids.length) {
     // Campaigns outside the live list (paused, but with numbers in the chosen period): their ad account comes
@@ -626,17 +632,21 @@ async function metaOverview(env, token, params) {
     const { urls, owners } = metaIdRequests(found, byId);
     // Campaigns the spend sync never saw (its token reads fewer accounts) are read one by one.
     const known = new Set(found.map(row => String(row.campaign_id)));
-    for (const [id, until] of metaNoAccess) if (until < Date.now()) metaNoAccess.delete(id);
+    for (const [id, until] of metaNoAccess) if (until < Date.now() || refresh) metaNoAccess.delete(id);
     const direct = ids.filter(id => !known.has(id) && !metaNoAccess.has(id)).slice(0, 100);
     const answers = await metaBatch(token, [...urls, ...direct.map(id => `${id}?fields=${encodeURIComponent(META_OVERVIEW_FIELDS)}`)], true);
     const rows = answers.flatMap((answer, index) => index < urls.length
       ? (answer.data || []).map(item => metaOverviewRow(item, owners[index]))
       : answer.node && byId.has('act_' + answer.node.account_id) ? [metaOverviewRow(answer.node, byId.get('act_' + answer.node.account_id))] : []);
+    const blocked = [];
+    for (const row of found) if (!byId.has(row.account_id) && allById.has(row.account_id)) blocked.push(blockedRow(String(row.campaign_id), allById.get(row.account_id)));
+    answers.forEach((answer, index) => { const account = index >= urls.length && answer.node && allById.get('act_' + answer.node.account_id); if (account && !byId.has(account.id)) blocked.push(blockedRow(String(answer.node.id), account)); });
+    const blockedIds = new Set(blocked.map(item => item.id));
     // Only IDs actually asked count as unreachable; the rest are asked on a later call.
     const asked = new Set([...known, ...direct, ...ids.filter(id => metaNoAccess.has(id))]);
-    const missing = ids.filter(id => asked.has(id) && !rows.some(row => row.id === id));
-    for (const id of missing) metaNoAccess.set(id, Date.now() + 6 * 3600000);
-    return { rows, missing };
+    const missing = ids.filter(id => asked.has(id) && !blockedIds.has(id) && !rows.some(row => row.id === id));
+    for (const id of missing) metaNoAccess.set(id, Date.now() + 1800000);
+    return { rows, missing, blocked };
   }
   const fresh = params.get('fresh') === '1';
   const edge = typeof caches !== 'undefined' ? caches.default : null;

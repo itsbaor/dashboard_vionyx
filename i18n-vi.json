@@ -372,10 +372,6 @@
 "vi": "Xếp theo lợi nhuận trong kỳ chọn"
 },
 {
-"en": "Show all UAs ▾",
-"vi": "Xem tất cả UA ▾"
-},
-{
 "en": "Show top UAs ▴",
 "vi": "Thu gọn ▴"
 },
@@ -1336,20 +1332,8 @@
 "vi": "Request"
 },
 {
-"en": "＋ Campaign",
-"vi": "＋ Camp"
-},
-{
-"en": "↻ Refresh",
-"vi": "↻ Làm mới"
-},
-{
 "en": "Ctrl/⌘+click to pick several · Shift+click for a range · then edit them together",
 "vi": "Ctrl/⌘+click để chọn nhiều · Shift+click chọn một dải · rồi sửa cùng lúc"
-},
-{
-"en": "No campaigns yet. Add one with ＋ Campaign, or use Duplicate on the Campaigns screen.",
-"vi": "Chưa có camp. Thêm bằng ＋ Camp, hoặc dùng Nhân bản ở màn Camp."
 },
 {
 "en": "Special ad categories",
@@ -2322,5 +2306,73 @@
 {
 "re": "^Meta is rate-limiting (the ad account|\\d+ ad accounts) right now, so part of the check was skipped\\. You can still create: the server waits for Meta and creates the campaigns? as soon as the limit lifts\\.$",
 "vi": "Meta đang tạm giới hạn ad account, nên một phần bước kiểm tra được bỏ qua. Bạn vẫn tạo được: server sẽ chờ Meta và tự tạo camp ngay khi hết giới hạn."
+},
+{
+"en": "Account disabled",
+"vi": "TK bị vô hiệu"
+},
+{
+"en": "Account unpaid",
+"vi": "TK nợ tiền"
+},
+{
+"en": "Under review",
+"vi": "Đang xét duyệt"
+},
+{
+"en": "Grace period",
+"vi": "Gia hạn thanh toán"
+},
+{
+"en": "Account closing",
+"vi": "TK đang đóng"
+},
+{
+"en": "Account closed",
+"vi": "TK đã đóng"
+},
+{
+"en": "Account inactive",
+"vi": "TK không hoạt động"
+},
+{
+"re": "^(.+): Meta disabled this ad account; its campaigns cannot run\\.$",
+"vi": "$1: Meta đã vô hiệu hóa ad account này; camp không chạy được."
+},
+{
+"re": "^(.+): The ad account has an unpaid balance\\. Pay it in Ads Manager \\(Billing\\) to run again\\.$",
+"vi": "$1: Ad account đang nợ tiền. Thanh toán trong Ads Manager (Billing) để chạy lại."
+},
+{
+"en": "Show all UAs",
+"vi": "Xem tất cả UA"
+},
+{
+"en": "Hide UA list",
+"vi": "Ẩn danh sách UA"
+},
+{
+"en": "Save",
+"vi": "Lưu"
+},
+{
+"en": "Remove",
+"vi": "Xóa"
+},
+{
+"en": "Collapse",
+"vi": "Thu gọn"
+},
+{
+"en": "Expand",
+"vi": "Mở rộng"
+},
+{
+"en": "Delete from the team library",
+"vi": "Xóa khỏi thư viện team"
+},
+{
+"en": "No campaigns yet. Add one with the Campaign button, or use Duplicate on the Campaigns screen.",
+"vi": "Chưa có camp. Thêm bằng nút Camp, hoặc dùng Nhân bản ở màn Camp."
 }
 ]

@@ -313,7 +313,7 @@
       </div>
       <div class="mb-layout">
         <aside class="mb-side" aria-label="Campaign structure">
-          <div class="mb-side-head"><b>Campaign structure</b><button type="button" class="btn" id="meta-add-campaign" title="New campaign in the selected ad account">＋ Campaign</button></div>
+          <div class="mb-side-head"><b>Campaign structure</b><button type="button" class="btn" id="meta-add-campaign" title="New campaign in the selected ad account"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Campaign</span></button></div>
           <p class="mb-hint">Ctrl/⌘+click to pick several · Shift+click for a range · then edit them together</p>
           <div id="meta-tree" class="mb-tree" role="tree" aria-label="Campaigns, ad sets and ads" aria-multiselectable="true"></div>
           <div class="mb-side-foot"><button type="button" class="btn" id="meta-copy-accounts" title="Copy the selected campaigns into other ad accounts">Copy to ad accounts…</button><button type="button" class="btn" id="meta-clear-tree">Clear all</button></div>
@@ -437,7 +437,7 @@
             </fieldset>
             <div class="meta-flow-footer">
               <p id="meta-create-result" class="meta-status" role="status"></p>
-              <div class="meta-buttons meta-stage-actions"><button type="button" class="btn" id="meta-node-add-adset">＋ Ad set</button><button type="button" class="btn" id="meta-node-dup">Duplicate</button><button type="button" class="btn" id="meta-node-delete">Delete</button></div>
+              <div class="meta-buttons meta-stage-actions"><button type="button" class="btn" id="meta-node-add-adset"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Ad set</span></button><button type="button" class="btn" id="meta-node-dup">Duplicate</button><button type="button" class="btn" id="meta-node-delete">Delete</button></div>
             </div>
           </form>
         </div>
@@ -446,7 +446,7 @@
     <section class="card meta-card mj-card" id="meta-jobs-card" aria-label="Campaign jobs" hidden>
       <div class="mq-head">
         <div><h3>Created by the server <span class="mq-count" id="meta-jobs-count"></span></h3><p class="meta-note" id="meta-jobs-note">Each campaign copies its media, waits for Meta to finish the videos, then is created paused. You can close this tab: the server keeps going.</p></div>
-        <div class="meta-buttons"><select class="select" id="meta-jobs-scope" hidden aria-label="Whose jobs"><option value="mine">My jobs</option><option value="all">Everyone</option></select><button type="button" class="btn" id="meta-jobs-refresh">↻ Refresh</button></div>
+        <div class="meta-buttons"><select class="select" id="meta-jobs-scope" hidden aria-label="Whose jobs"><option value="mine">My jobs</option><option value="all">Everyone</option></select><button type="button" class="btn" id="meta-jobs-refresh"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg><span>Refresh</span></button></div>
       </div>
       <div class="tablewrap"><table class="mq-table mj-table"><thead><tr><th>Campaign</th><th>Ad account</th><th>Ads</th><th>Status</th><th>Started</th><th></th></tr></thead><tbody id="meta-jobs-body"></tbody></table></div>
     </section>

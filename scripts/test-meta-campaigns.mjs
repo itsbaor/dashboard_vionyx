@@ -303,7 +303,7 @@ assert.match(batchCalls[0][0], /effective_status=%5B%22ACTIVE%22/);
 // Cached for a few minutes; a forced refresh inside 30 seconds reuses the answer too.
 await call('/api/meta/overview?fresh=1', { cookies });
 assert.equal(batchCalls.length, 1);
-assert.deepEqual(await (await call('/api/meta/overview?ids=123456789,abc', { cookies })).json(), { rows: [], missing: ['123456789'] });
+assert.deepEqual(await (await call('/api/meta/overview?ids=123456789,abc', { cookies })).json(), { rows: [], missing: ['123456789'], blocked: [] });
 const locales = await (await call('/api/meta/locales', { cookies })).json();
 assert.deepEqual(locales.rows.map(row => row.key), [1001, 24, 6]);
 // Ads keep their media file names; the ad set keeps the campaign name; languages go into targeting.

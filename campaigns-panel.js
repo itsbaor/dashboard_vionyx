@@ -24,6 +24,11 @@ const notifyError = (title, error) => confirmDialog({ title, intro: esc(error?.m
 // Adds a search box to a long <select> (apps, UAs, Pages, creatives). The select stays the source of truth: picking
 // an item sets its value and fires 'change', so existing handlers keep working. The button follows the select when
 // code sets its value, rewrites its options, disables it or resets its form.
+// One stroke icon set for every small button, so icons match in weight and size across the panels.
+function vxIcon(name, cls = '') {
+  const paths = {"chevron": "<path d=\"m9 6 6 6-6 6\"/>", "check": "<path d=\"M20 6 9 17l-5-5\"/>", "x": "<path d=\"M18 6 6 18M6 6l12 12\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "copy": "<rect x=\"9\" y=\"9\" width=\"12\" height=\"12\" rx=\"2\"/><path d=\"M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1\"/>", "alert": "<path d=\"M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z\"/><path d=\"M12 9v4M12 17h.01\"/>", "flag": "<path d=\"M5 21V4M5 4h11l-2 4.5L16 13H5\"/>", "layers": "<path d=\"m12 3 9 4.5-9 4.5-9-4.5z\"/><path d=\"m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5\"/>", "play": "<path d=\"M8 5.5v13l10.5-6.5z\" fill=\"currentColor\"/>", "image": "<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\"/><circle cx=\"9\" cy=\"10\" r=\"1.8\"/><path d=\"m21 16-5-5-9 9\"/>", "refresh": "<path d=\"M20 11a8 8 0 1 0-2.3 5.7\"/><path d=\"M20 4v7h-7\"/>"};
+  return `<svg class="ico${cls ? ' ' + cls : ''}" viewBox="0 0 24 24" aria-hidden="true">${paths[name] || ''}</svg>`;
+}
 function searchSelect(select, { full = false } = {}) {
   const box = document.createElement('div'), trigger = document.createElement('button'), menu = document.createElement('div');
   box.className = 'ss-box' + (full ? ' ss-full' : ''); trigger.type = 'button'; trigger.className = 'select ss-trigger'; menu.className = 'ss-menu'; menu.hidden = true;
@@ -70,7 +75,8 @@ const campaignsPanel = (() => {
   const body = el('cmpBody');
   let numbers = null, numbersKey = '', numbersSeq = 0;
   let metaState = 'idle', metaError = '', metaFailed = [], metaSeq = 0;
-  const metaInfo = new Map(), asked = new Set(), noAccess = new Set(), tries = new Map(), expanded = new Set(), picked = new Set(), busyIds = new Set();
+  const metaInfo = new Map(), asked = new Set(), noAccess = new Set(), blocked = new Map(), tries = new Map(), expanded = new Set(), picked = new Set(), busyIds = new Set();
+  let lookupFresh = false;
   let rows = [], shown = [], sort = { key: 'spend', dir: -1 }, editing = '', editOwner = '', bulkRunning = false;
 
   const idOf = label => (String(label || '').match(/\((\d{6,})\)\s*$/) || [])[1] || '';
@@ -126,6 +132,8 @@ const campaignsPanel = (() => {
   }
   async function loadMeta(force) {
     const seq = ++metaSeq;
+    // Refresh asks Meta again about campaigns marked No access (access may have just been granted).
+    if (force) { noAccess.clear(); blocked.clear(); asked.clear(); tries.clear(); lookupFresh = true; }
     metaState = 'loading'; metaError = '';
     render();
     try {
@@ -151,11 +159,13 @@ const campaignsPanel = (() => {
       if (!ids.length) return;
       ids.forEach(id => asked.add(id));
       try {
-        const data = await metaApi('overview', { ids: ids.join(',') });
+        const data = await metaApi('overview', { ids: ids.join(','), ...(lookupFresh ? { fresh: '1' } : {}) });
+        lookupFresh = false;
         for (const row of data.rows) metaInfo.set(row.id, row);
         for (const id of data.missing || []) noAccess.add(id);
+        for (const item of data.blocked || []) blocked.set(item.id, item);
         // IDs the server had no room for this time are asked again (at most three times).
-        for (const id of ids) if (!noAccess.has(id) && !metaInfo.has(id) && (tries.set(id, (tries.get(id) || 0) + 1).get(id) < 3)) asked.delete(id);
+        for (const id of ids) if (!noAccess.has(id) && !blocked.has(id) && !metaInfo.has(id) && (tries.set(id, (tries.get(id) || 0) + 1).get(id) < 3)) asked.delete(id);
         render();
       } catch {}
     }, 150);
@@ -214,7 +224,7 @@ const campaignsPanel = (() => {
     const amount = Number(item.daily_budget) || Number(item.lifetime_budget);
     if (!amount) return '';
     const key = type + ':' + item.id;
-    if (editing === key) return `<span class="cmp-budget-edit" data-key="${esc(key)}"><input value="${esc(major(amount, currency))}" aria-label="New budget in ${esc(currency)}" data-budget-input><button type="button" data-budget-save title="Save">✓</button><button type="button" data-budget-cancel title="Cancel">✕</button></span>`;
+    if (editing === key) return `<span class="cmp-budget-edit" data-key="${esc(key)}"><input value="${esc(major(amount, currency))}" aria-label="New budget in ${esc(currency)}" data-budget-input><button type="button" data-budget-save title="Save" aria-label="Save">${vxIcon('check')}</button><button type="button" data-budget-cancel title="Cancel" aria-label="Cancel">${vxIcon('x')}</button></span>`;
     return `<button type="button" class="cmp-budget" data-budget="${esc(key)}" data-owner="${esc(owner)}" title="Edit ${Number(item.daily_budget) ? 'daily' : 'lifetime'} budget">${esc(budgetText(amount, currency))}${Number(item.daily_budget) ? '' : ' total'}</button>`;
   }
   function campaignBudget(row) {
@@ -237,6 +247,12 @@ const campaignsPanel = (() => {
   function adsManager(row) {
     return 'https://adsmanager.facebook.com/adsmanager/manage/campaigns?' + new URLSearchParams({ act: row.meta.account.slice(4), selected_campaign_ids: row.id });
   }
+  // Meta account_status: 2 disabled, 3 unsettled (unpaid), 7 risk review, 8 pending settlement, 9 grace period, 100/101 closing/closed.
+  const ACCOUNT_STATES = { 2: ['Account disabled', 'Meta disabled this ad account; its campaigns cannot run.'], 3: ['Account unpaid', 'The ad account has an unpaid balance. Pay it in Ads Manager (Billing) to run again.'], 7: ['Under review', 'Meta is reviewing this ad account.'], 8: ['Account unpaid', 'The ad account is waiting for a payment to settle.'], 9: ['Grace period', 'The ad account is in a payment grace period.'], 100: ['Account closing', 'This ad account is being closed.'], 101: ['Account closed', 'This ad account is closed.'] };
+  function blockedHtml(item) {
+    const [label, why] = ACCOUNT_STATES[item.account_status] || ['Account inactive', 'This ad account is not active on Meta.'];
+    return `<span class="cmp-muted cmp-blocked" title="${esc(item.account_name + ': ' + why)}">${label}</span>`;
+  }
   function rowHtml(row) {
     const meta = row.meta, canAct = Boolean(meta);
     const hasSets = meta && meta.adsets.length > 0;
@@ -246,8 +262,8 @@ const campaignsPanel = (() => {
     const profitClass = row.profit > 0 ? 'cmp-pos' : row.profit < 0 ? 'cmp-neg' : '';
     let html = `<tr class="cmp-row" data-path="${esc(row.key)}" data-key="${esc(row.key)}">
 <td class="cmp-check">${canAct ? `<input type="checkbox" data-pick="${esc(row.key)}"${picked.has(row.key) ? ' checked' : ''} aria-label="Select ${esc(row.name)}">` : ''}</td>
-<td class="cmp-name"><div class="cmp-name-line">${hasSets ? `<button type="button" class="cmp-expand" data-expand="${esc(row.key)}" aria-expanded="${expanded.has(row.key)}" title="Ad sets">${expanded.has(row.key) ? '▾' : '▸'}</button>` : ''}<span class="cmp-name-text">${esc(row.name)}</span>${row.network !== 'Meta' ? `<span class="cmp-net">${esc(row.network)}</span>` : ''}</div>${sub ? `<span class="cmp-meta" title="${esc(sub)}">${esc(sub)}</span>` : ''}${where ? `<span class="cmp-meta cmp-where" title="${esc(where)}">${esc(where)}</span>` : ''}</td>
-<td>${meta ? switchHtml('campaign', meta, row.key) : `<span class="cmp-muted"${noAccess.has(row.id) ? ' title="The team Meta token cannot reach this ad account. Share it with the system user in Business Manager."' : ''}>${row.network === 'Meta' ? (metaState === 'loading' ? 'Loading…' : noAccess.has(row.id) ? 'No access' : metaError ? '—' : 'Not found') : 'View only'}</span>`}</td>
+<td class="cmp-name"><div class="cmp-name-line">${hasSets ? `<button type="button" class="cmp-expand" data-expand="${esc(row.key)}" aria-expanded="${expanded.has(row.key)}" title="Ad sets" aria-label="Ad sets">${vxIcon('chevron', 'chev')}</button>` : ''}<span class="cmp-name-text">${esc(row.name)}</span>${row.network !== 'Meta' ? `<span class="cmp-net">${esc(row.network)}</span>` : ''}</div>${sub ? `<span class="cmp-meta" title="${esc(sub)}">${esc(sub)}</span>` : ''}${where ? `<span class="cmp-meta cmp-where" title="${esc(where)}">${esc(where)}</span>` : ''}</td>
+<td>${meta ? switchHtml('campaign', meta, row.key) : blocked.has(row.id) ? blockedHtml(blocked.get(row.id)) : `<span class="cmp-muted"${noAccess.has(row.id) ? ' title="The team Meta token cannot reach this ad account. Share it with the system user in Business Manager."' : ''}>${row.network === 'Meta' ? (metaState === 'loading' ? 'Loading…' : noAccess.has(row.id) ? 'No access' : metaError ? '—' : 'Not found') : 'View only'}</span>`}</td>
 <td class="right">${campaignBudget(row)}</td>
 <td class="right">${money(row.spend)}</td><td class="right">${compact(row.installs)}</td><td class="right">${row.installs ? money(row.cpi) : '—'}</td>
 <td class="right">${money(row.revenue)}</td><td class="right ${profitClass}">${money(row.profit)}</td><td class="right">${row.spend ? (row.roas * 100).toFixed(1) + '%' : '—'}</td>
@@ -507,6 +523,6 @@ const campaignsPanel = (() => {
     open,
     // After a campaign is created or changed elsewhere, refetch the live list on the next open.
     stale: () => { metaLoadedAt = 0; },
-    clear: () => { numbers = null; numbersKey = ''; metaInfo.clear(); asked.clear(); noAccess.clear(); picked.clear(); expanded.clear(); metaState = 'idle'; metaLoadedAt = 0; }
+    clear: () => { numbers = null; numbersKey = ''; metaInfo.clear(); asked.clear(); noAccess.clear(); blocked.clear(); picked.clear(); expanded.clear(); metaState = 'idle'; metaLoadedAt = 0; }
   };
 })();

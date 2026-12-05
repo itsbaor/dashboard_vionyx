@@ -618,9 +618,9 @@ const metaPanel = (() => {
     if (thumbUrl) {
       const image = document.createElement('img');
       image.loading = 'lazy'; image.alt = ''; image.src = thumbUrl;
-      image.onerror = () => { image.remove(); thumb.prepend(kind === 'video' ? '▶' : '▧'); };
+      image.onerror = () => { image.remove(); thumb.insertAdjacentHTML('afterbegin', vxIcon(kind === 'video' ? 'play' : 'image')); };
       thumb.append(image);
-    } else thumb.textContent = kind === 'video' ? '▶' : '▧';
+    } else thumb.innerHTML = vxIcon(kind === 'video' ? 'play' : 'image');
     const label = document.createElement('span');
     label.className = 'meta-media-name';
     label.textContent = name;
@@ -668,7 +668,8 @@ const metaPanel = (() => {
     remove.setAttribute('role', 'button');
     remove.setAttribute('aria-label', 'Delete ' + row.name + ' from the library');
     remove.title = 'Delete from the team library';
-    remove.textContent = '×';
+    remove.innerHTML = vxIcon('x');
+    remove.setAttribute('aria-label', 'Delete from the team library');
     remove.onclick = event => { event.stopPropagation(); deleteLibrary(row); };
     tile.append(remove);
     tile.onclick = () => toggleLibrary(row);
@@ -1186,23 +1187,23 @@ const metaPanel = (() => {
     get('build-submit').textContent = count ? `Create ${count} campaign${count === 1 ? '' : 's'}` : 'Create campaigns';
     for (const id of ['build-submit', 'build-check', 'template-save', 'copy-accounts', 'clear-tree']) get(id).disabled = busy || submitting || !count;
     syncStudioButtons();
-    if (!count) { tree.innerHTML = '<div class="mb-empty">No campaigns yet. Add one with ＋ Campaign, or use Duplicate on the Campaigns screen.</div>'; return; }
+    if (!count) { tree.innerHTML = '<div class="mb-empty">No campaigns yet. Add one with the Campaign button, or use Duplicate on the Campaigns screen.</div>'; return; }
     const current = selKey(), picked = new Set(multi);
     const node = (key, cls, inner, acts, extra = '') => `<div class="mb-node ${cls}${picked.has(key) ? ' mb-multi' : ''}" role="treeitem" data-key="${key}" aria-selected="${key === current && !multi.length}" ${extra}>${inner}<span class="mb-acts">${acts}</span></div>`;
     const btn = (act, label, title) => `<button type="button" data-act="${act}" title="${title}" aria-label="${title}">${label}</button>`;
     tree.innerHTML = build.campaigns.map(c => {
-      const mark = issues[c.id]?.length ? `<span class="mb-warn" title="${esc(issues[c.id].join('\n'))}">⚠</span>` : checked.has(c.id) ? '<span class="mb-ok" title="Checked with Meta">✓</span>' : '';
+      const mark = issues[c.id]?.length ? `<span class="mb-warn" title="${esc(issues[c.id].join('\n'))}">${vxIcon('alert')}</span>` : checked.has(c.id) ? `<span class="mb-ok" title="Checked with Meta">${vxIcon('check')}</span>` : '';
       let html = node(keyOf(c.id), 'mb-c',
-        `<button type="button" class="mb-toggle" data-act="fold" aria-label="${c.folded ? 'Expand' : 'Collapse'}">${c.folded ? '▸' : '▾'}</button><span class="mb-ico">⚑</span><span class="mb-label" title="${esc(c.data.name)}">${esc(c.data.name || 'Untitled campaign')}</span>${mark}<small>${esc(c.accountName || c.account)}</small>`,
-        btn('add', '＋', 'Add an ad set') + btn('dup', '⧉', 'Duplicate campaign') + btn('del', '×', 'Remove campaign'), `aria-expanded="${!c.folded}"`);
+        `<button type="button" class="mb-toggle" data-act="fold" aria-label="${c.folded ? 'Expand' : 'Collapse'}">${vxIcon('chevron', 'chev')}</button><span class="mb-ico">${vxIcon('flag')}</span><span class="mb-label" title="${esc(c.data.name)}">${esc(c.data.name || 'Untitled campaign')}</span>${mark}<small>${esc(c.accountName || c.account)}</small>`,
+        btn('add', vxIcon('plus'), 'Add an ad set') + btn('dup', vxIcon('copy'), 'Duplicate campaign') + btn('del', vxIcon('x'), 'Remove campaign'), `aria-expanded="${!c.folded}"`);
       if (c.folded) return html;
       for (const s of c.adsets) {
         const n = s.data.media === 'existing' ? 1 : s.media.length;
-        html += node(keyOf(c.id, s.id), 'mb-s', `<span class="mb-ico">▤</span><span class="mb-label" title="${esc(s.data.adsetName)}">${esc(s.data.adsetName || c.data.name || 'Ad set')}</span><small>${esc(geoTag(s.data))} · ${n} ad${n === 1 ? '' : 's'}</small>`,
-          btn('dup', '⧉', 'Duplicate ad set with its media') + btn('del', '×', 'Remove ad set'));
+        html += node(keyOf(c.id, s.id), 'mb-s', `<span class="mb-ico">${vxIcon('layers')}</span><span class="mb-label" title="${esc(s.data.adsetName)}">${esc(s.data.adsetName || c.data.name || 'Ad set')}</span><small>${esc(geoTag(s.data))} · ${n} ad${n === 1 ? '' : 's'}</small>`,
+          btn('dup', vxIcon('copy'), 'Duplicate ad set with its media') + btn('del', vxIcon('x'), 'Remove ad set'));
         s.media.forEach((item, index) => {
           html += node(keyOf(c.id, s.id, index), 'mb-a', `<span class="mb-thumb" style="${item.thumb ? `background-image:url('${esc(item.thumb)}')` : ''}"></span><span class="mb-label" title="${esc(item.name)}">${esc(adLabel(s, index))}</span>${item.lib ? '' : '<small title="Already in this ad account">acc</small>'}`,
-            btn('del', '×', 'Remove this ad'));
+            btn('del', vxIcon('x'), 'Remove this ad'));
         });
       }
       return html;
@@ -1395,7 +1396,7 @@ const metaPanel = (() => {
     const s = selS(), item = s?.media[sel.a];
     if (!item) return;
     get('ad-thumb').style.backgroundImage = item.thumb ? `url('${item.thumb.replace(/'/g, '%27')}')` : '';
-    get('ad-thumb').textContent = item.thumb ? '' : s.data.media === 'image' ? '▧' : '▶';
+    get('ad-thumb').innerHTML = item.thumb ? '' : vxIcon(s.data.media === 'image' ? 'image' : 'play');
     get('ad-file').textContent = item.name || 'Media file';
     get('ad-source').textContent = item.lib ? 'Team library · copied into the ad account when the campaign is created' : 'Already in this ad account · ' + item.metaId;
     get('ad-name').value = item.adName || '';
@@ -1770,7 +1771,7 @@ const metaPanel = (() => {
         link ? `<a class="btn" href="${esc(link)}" target="_blank" rel="noopener noreferrer" title="Open in Ads Manager">↗</a>` : '',
         '<button type="button" data-ja="copy" title="Put an editable copy in the builder">Edit a copy</button>',
         job.campaign && !job.deleted && !ACTIVE_JOB.includes(job.state) ? '<button type="button" data-ja="delete-campaign" class="mj-danger" title="Delete this campaign on Meta">Delete on Meta</button>' : '',
-        ACTIVE_JOB.includes(job.state) ? '' : '<button type="button" data-ja="remove" title="Remove from this list">×</button>'
+        ACTIVE_JOB.includes(job.state) ? '' : `<button type="button" data-ja="remove" title="Remove from this list" aria-label="Remove from this list">${vxIcon('x')}</button>`
       ].join('');
       return `<tr data-job="${esc(job.id)}"><td class="mj-name">${esc(job.name)}<small>${job.campaign ? 'Campaign ' + esc(job.campaign) : ''}${jobScope === 'all' ? ' · ' + esc(job.created_by) : ''}</small></td>`
         + `<td>${esc(job.account_name || job.account)}<span class="mj-sub">${esc(job.account)}</span></td>`

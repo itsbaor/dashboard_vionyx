@@ -200,7 +200,8 @@ const mediaLibrary = (() => {
   function tile(item) {
     const card = element('article', 'ml-tile');
     card.dataset.selected = String(selected.has(item.id));
-    const check = element('button', 'ml-check', '✓');
+    const check = element('button', 'ml-check');
+    check.innerHTML = vxIcon('check');
     check.type = 'button';
     check.setAttribute('aria-pressed', String(selected.has(item.id)));
     check.setAttribute('aria-label', 'Select file: ' + item.name);
@@ -213,9 +214,9 @@ const mediaLibrary = (() => {
     if (item.thumb) {
       const image = element('img');
       image.loading = 'lazy'; image.alt = ''; image.src = item.thumb;
-      image.onerror = () => { image.remove(); thumb.prepend(item.kind === 'video' ? '▶' : '▧'); };
+      image.onerror = () => { image.remove(); thumb.insertAdjacentHTML('afterbegin', vxIcon(item.kind === 'video' ? 'play' : 'image')); };
       thumb.append(image);
-    } else thumb.textContent = item.kind === 'video' ? '▶' : '▧';
+    } else thumb.innerHTML = vxIcon(item.kind === 'video' ? 'play' : 'image');
     if (item.kind === 'video' && item.duration) thumb.append(element('span', 'ml-duration', clock(item.duration)));
     const name = element('span', 'ml-name', item.name);
     const meta = element('span', 'ml-meta', `${megabytes(item.size)} · ${item.uploaded_by}`);

@@ -103,7 +103,7 @@ const admobPanel = (() => {
       const n = state.filters[d]?.length || 0;
       return `<div class="adm-chip" data-chip="${d}"><button type="button" data-active="${n > 0}" aria-expanded="${openChip === d}">${DIM_LABEL[d]}${n ? ` <b>${n}</b>` : ''}</button><div class="adm-pop" hidden></div></div>`;
     }).join('');
-    const tags = Object.entries(state.filters).flatMap(([d, list]) => list.map(item => `<span class="adm-tag" title="${esc(DIM_LABEL[d] + ': ' + dimText(d, item.l))}"><span>${esc(DIM_LABEL[d])}: ${esc(dimText(d, item.l))}</span><button type="button" data-untag="${d}" data-value="${esc(item.v)}" aria-label="Remove">×</button></span>`));
+    const tags = Object.entries(state.filters).flatMap(([d, list]) => list.map(item => `<span class="adm-tag" title="${esc(DIM_LABEL[d] + ': ' + dimText(d, item.l))}"><span>${esc(DIM_LABEL[d])}: ${esc(dimText(d, item.l))}</span><button type="button" data-untag="${d}" data-value="${esc(item.v)}" aria-label="Remove">${vxIcon('x')}</button></span>`));
     el('admobActive').hidden = !tags.length;
     el('admobActive').innerHTML = tags.length ? 'Active: ' + tags.join('') + '<button type="button" class="adm-tag-clear" data-clear-filters>Clear all</button>' : '';
     if (openChip) openPop(openChip);
