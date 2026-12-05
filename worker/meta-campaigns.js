@@ -378,7 +378,7 @@ function metaCampaignSpec(form) {
     if (!pageId) throw metaError('Select a Facebook Page.');
     if (form.instagramId && !metaId(form.instagramId)) throw metaError('Invalid Instagram user ID.');
     const message = metaText(form.message, 2000, 'primary text');
-    const headline = metaText(form.headline, 250, 'headline');
+    const headline = metaText(form.headline, 250, 'headline', true);
     const description = metaText(form.description, 250, 'description', true);
     const callToAction = { type: 'INSTALL_MOBILE_APP', value: { link: store.toString() } };
     const story = { page_id: pageId, ...(form.instagramId && { instagram_user_id: String(form.instagramId) }) };
@@ -387,11 +387,11 @@ function metaCampaignSpec(form) {
       const imageHash = String(form.thumbnailHash || '');
       if (!videos.length || videos.length > 20 || videos.some(video => !video)) throw metaError('Select between 1 and 20 videos.');
       if (imageHash && !/^[a-f0-9]{16,64}$/i.test(imageHash)) throw metaError('Choose a valid thumbnail image.');
-      creatives = videos.map((video, index) => ({ name: nameAt(index, videos.length), object_story_spec: { ...story, video_data: { video_id: video, ...(imageHash && { image_hash: imageHash }), message, title: headline, link_description: description, call_to_action: callToAction } } }));
+      creatives = videos.map((video, index) => ({ name: nameAt(index, videos.length), object_story_spec: { ...story, video_data: { video_id: video, ...(imageHash && { image_hash: imageHash }), message, ...(headline && { title: headline }), link_description: description, call_to_action: callToAction } } }));
     } else if (form.media === 'image') {
       const hashes = metaList(form.imageHashes).filter(hash => /^[a-f0-9]{16,64}$/i.test(hash));
       if (!hashes.length || hashes.length > 20) throw metaError('Select between 1 and 20 image assets.');
-      creatives = hashes.map((hash, index) => ({ name: nameAt(index, hashes.length), object_story_spec: { ...story, link_data: { image_hash: hash, link: store.toString(), message, name: headline, description, call_to_action: callToAction } } }));
+      creatives = hashes.map((hash, index) => ({ name: nameAt(index, hashes.length), object_story_spec: { ...story, link_data: { image_hash: hash, link: store.toString(), message, ...(headline && { name: headline }), description, call_to_action: callToAction } } }));
     } else throw metaError('Select a creative format.');
   }
   return { campaign, adset, adName: adName || name, nameAt, creatives, creativeId: form.media === 'existing' ? creativeId : '', videos: form.media === 'video' ? metaList(form.videoIds).map(metaId) : [] };
@@ -453,7 +453,7 @@ async function metaAllAccounts(token) {
     return rows;
   });
 }
-async function metaBatch(token, urls) {
+async function metaBatch(token, urls, nodes = false) {
   const chunks = [];
   for (let index = 0; index < urls.length; index += 50) chunks.push(urls.slice(index, index + 50));
   const answers = await metaPool(chunks, 4, chunk => metaGraph(token, '', {
@@ -462,6 +462,7 @@ async function metaBatch(token, urls) {
   return answers.flat().map(item => {
     let body = {};
     try { body = JSON.parse(item?.body || '{}'); } catch {}
+    if (nodes && item?.code === 200 && !body.error && !body.data) return { node: body };
     return item?.code === 200 && !body.error ? { data: body.data || [] } : { error: String(body.error?.message || 'Meta did not answer for this account.').slice(0, 200) };
   });
 }
@@ -496,8 +497,13 @@ async function metaOverview(env, token, params) {
     const found = env.DB ? await env.DB.prepare(`SELECT account_id, campaign_id FROM meta_spend_campaign WHERE campaign_id IN (${ids.map(() => '?').join(',')})`)
       .bind(...ids).all().then(result => result.results || []).catch(() => []) : [];
     const { urls, owners } = metaIdRequests(found, byId);
-    const answers = await metaBatch(token, urls);
-    const rows = answers.flatMap((answer, index) => (answer.data || []).map(item => metaOverviewRow(item, owners[index])));
+    // Campaigns the spend sync never saw (its token reads fewer accounts) are read one by one.
+    const known = new Set(found.map(row => String(row.campaign_id)));
+    const direct = ids.filter(id => !known.has(id)).slice(0, 100);
+    const answers = await metaBatch(token, [...urls, ...direct.map(id => `${id}?fields=${encodeURIComponent(META_OVERVIEW_FIELDS)}`)], true);
+    const rows = answers.flatMap((answer, index) => index < urls.length
+      ? (answer.data || []).map(item => metaOverviewRow(item, owners[index]))
+      : answer.node && byId.has('act_' + answer.node.account_id) ? [metaOverviewRow(answer.node, byId.get('act_' + answer.node.account_id))] : []);
     return { rows, missing: ids.filter(id => !rows.some(row => row.id === id)) };
   }
   const fresh = params.get('fresh') === '1';

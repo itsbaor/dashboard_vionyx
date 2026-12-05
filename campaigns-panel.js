@@ -6,7 +6,7 @@ const campaignsPanel = (() => {
   const body = el('cmpBody');
   let numbers = null, numbersKey = '', numbersSeq = 0;
   let metaState = 'idle', metaError = '', metaFailed = [], metaSeq = 0;
-  const metaInfo = new Map(), asked = new Set(), expanded = new Set(), picked = new Set(), busyIds = new Set();
+  const metaInfo = new Map(), asked = new Set(), noAccess = new Set(), expanded = new Set(), picked = new Set(), busyIds = new Set();
   let rows = [], shown = [], sort = { key: 'spend', dir: -1 }, editing = '', editOwner = '', bulkRunning = false;
 
   const idOf = label => (String(label || '').match(/\((\d{6,})\)\s*$/) || [])[1] || '';
@@ -78,6 +78,7 @@ const campaignsPanel = (() => {
       try {
         const data = await metaApi('overview', { ids: ids.join(',') });
         for (const row of data.rows) metaInfo.set(row.id, row);
+        for (const id of data.missing || []) noAccess.add(id);
         render();
       } catch {}
     }, 150);
@@ -140,7 +141,7 @@ const campaignsPanel = (() => {
   }
   function campaignBudget(row) {
     const meta = row.meta;
-    if (!meta) return `<span class="cmp-muted">${row.network === 'Meta' ? (metaState === 'ready' ? '…' : '') : 'View only'}</span>`;
+    if (!meta) return `<span class="cmp-muted">${row.network === 'Meta' ? '' : 'View only'}</span>`;
     if (Number(meta.daily_budget) || Number(meta.lifetime_budget)) return budgetCell(row.key, meta, 'campaign', meta.currency);
     const sets = meta.adsets.filter(set => Number(set.daily_budget) || Number(set.lifetime_budget));
     const live = sets.filter(set => set.status === 'ACTIVE');
@@ -166,7 +167,7 @@ const campaignsPanel = (() => {
     let html = `<tr class="cmp-row" data-path="${esc(row.key)}" data-key="${esc(row.key)}">
 <td class="cmp-check">${canAct ? `<input type="checkbox" data-pick="${esc(row.key)}"${picked.has(row.key) ? ' checked' : ''} aria-label="Select ${esc(row.name)}">` : ''}</td>
 <td class="cmp-name"><div class="cmp-name-line">${hasSets ? `<button type="button" class="cmp-expand" data-expand="${esc(row.key)}" aria-expanded="${expanded.has(row.key)}" title="Ad sets">${expanded.has(row.key) ? '▾' : '▸'}</button>` : ''}<span class="cmp-name-text">${esc(row.name)}</span>${row.network !== 'Meta' ? `<span class="cmp-net">${esc(row.network)}</span>` : ''}</div><span class="cmp-meta">${esc(sub)}</span></td>
-<td>${meta ? switchHtml('campaign', meta, row.key) : `<span class="cmp-muted">${row.network === 'Meta' ? (metaState === 'loading' ? 'Loading…' : '—') : 'View only'}</span>`}</td>
+<td>${meta ? switchHtml('campaign', meta, row.key) : `<span class="cmp-muted"${noAccess.has(row.id) ? ' title="The team Meta token cannot reach this ad account. Share it with the system user in Business Manager."' : ''}>${row.network === 'Meta' ? (metaState === 'loading' ? 'Loading…' : noAccess.has(row.id) ? 'No access' : '…') : 'View only'}</span>`}</td>
 <td class="right">${campaignBudget(row)}</td>
 <td class="right">${money(row.spend)}</td><td class="right">${compact(row.installs)}</td><td class="right">${row.installs ? money(row.cpi) : '—'}</td>
 <td class="right">${money(row.revenue)}</td><td class="right ${profitClass}">${money(row.profit)}</td><td class="right">${row.spend ? (row.roas * 100).toFixed(1) + '%' : '—'}</td>
@@ -361,6 +362,6 @@ const campaignsPanel = (() => {
     open,
     // After a campaign is created or changed elsewhere, refetch the live list on the next open.
     stale: () => { metaLoadedAt = 0; },
-    clear: () => { numbers = null; numbersKey = ''; metaInfo.clear(); asked.clear(); picked.clear(); expanded.clear(); metaState = 'idle'; metaLoadedAt = 0; }
+    clear: () => { numbers = null; numbersKey = ''; metaInfo.clear(); asked.clear(); noAccess.clear(); picked.clear(); expanded.clear(); metaState = 'idle'; metaLoadedAt = 0; }
   };
 })();

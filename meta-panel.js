@@ -494,7 +494,7 @@ const metaPanel = (() => {
     for (const key of ['page', 'ig', 'media', 'headline', 'description', 'copy']) get(key + '-field').hidden = mode === 'existing';
     get('existing-field').hidden = mode !== 'existing';
     get('thumbnail-field').hidden = mode !== 'video';
-    for (const key of ['pageId', 'headline', 'message']) field(key).required = mode !== 'existing';
+    for (const key of ['pageId', 'message']) field(key).required = mode !== 'existing';
     field('creativeId').required = mode === 'existing';
     for (const key of ['imageHash', 'videoId', 'thumbnailHash']) field(key).required = false;
     renderMedia();
@@ -1180,7 +1180,7 @@ const metaPanel = (() => {
     const hasOption = (name, value) => [...field(name).options].some(option => option.value === String(value));
     put('name', campaign.name);
     put('appId', promoted.application_id);
-    put('storeUrl', promoted.object_store_url);
+    put('storeUrl', String(promoted.object_store_url || '').replace(/^http:\/\//, 'https://'));
     if (apps.some(app => app.id === String(promoted.application_id))) get('app-pick').value = String(promoted.application_id);
     if (hasOption('goal', set.optimization_goal)) put('goal', set.optimization_goal);
     if (promoted.custom_event_type && hasOption('event', promoted.custom_event_type)) put('event', promoted.custom_event_type);
