@@ -2398,5 +2398,37 @@
 {
 "re": "^Edit (daily|lifetime) budget · (.+) in the ad account$",
 "vi": "Sửa budget · $2 theo tiền tài khoản"
+},
+{
+"en": "No connection, waiting for the network…",
+"vi": "Mất kết nối, đang chờ mạng…"
+},
+{
+"en": "Connection back, resuming…",
+"vi": "Có mạng lại, đang tải tiếp…"
+},
+{
+"en": "Retry",
+"vi": "Thử lại"
+},
+{
+"en": "No connection for 30 minutes. Check the network, then click Retry.",
+"vi": "Mất kết nối 30 phút. Kiểm tra mạng rồi bấm Thử lại."
+},
+{
+"en": "Signed out. Sign in again, then click Retry.",
+"vi": "Đã đăng xuất. Đăng nhập lại rồi bấm Thử lại."
+},
+{
+"en": "The upload keeps getting cut off. Click Retry.",
+"vi": "Upload liên tục bị ngắt. Bấm Thử lại."
+},
+{
+"re": "^Server hiccup, retrying part (\\d+)…$",
+"vi": "Server lỗi tạm, đang thử lại phần $1…"
+},
+{
+"re": "^Retry (\\d+) failed uploads?$",
+"vi": "Thử lại $1 file lỗi"
 }
 ]

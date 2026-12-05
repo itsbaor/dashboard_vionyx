@@ -57,39 +57,97 @@ const VionyxLibrary = (() => {
     if (file.size > TYPES[file.type]) return file.type.startsWith('video/') ? 'Videos can be up to 4 GB.' : 'Images can be up to 30 MB.';
     return '';
   }
-  // progress(sent, total, secondsLeft) and state('retry' | 'finishing') report back to the caller's UI.
+  // A lost connection pauses every upload on this page at one shared gate, which asks the dashboard every
+  // 5 seconds and opens as soon as it answers. Wi-Fi that stays "connected" without internet counts as lost too.
+  // After 30 minutes without an answer the uploads stop, keeping what is already sent for Retry.
+  const OFFLINE_LIMIT = 30 * 60000;
+  let gate = null, offlineSince = 0;
+  function waitForNetwork() {
+    offlineSince ||= Date.now();
+    gate ||= (async () => {
+      try {
+        for (;;) {
+          await new Promise(resolve => setTimeout(resolve, 5000));
+          let response = null;
+          try { response = await fetch('/api/media/ping', { cache: 'no-store' }); } catch {}
+          if (response?.status === 401) throw Object.assign(new Error('Signed out. Sign in again, then click Retry.'), { status: 401 });
+          if (response?.ok) { offlineSince = 0; return; }
+          if (Date.now() - offlineSince > OFFLINE_LIMIT) throw new Error('No connection for 30 minutes. Check the network, then click Retry.');
+        }
+      } finally { gate = null; }
+    })();
+    return gate;
+  }
+  // Library calls that die on the network (not on an answer from the server) wait for the network, then go again.
+  async function steady(call, state) {
+    for (;;) {
+      try { return await call(); } catch (error) {
+        if (!(error instanceof TypeError)) throw error;
+        state('offline');
+        await waitForNetwork();
+        state('resume');
+      }
+    }
+  }
+  // Uploads still open on the server, per file, so Retry continues from the first part not yet sent.
+  const open = new Map();
+  // progress(sent, total, secondsLeft) and state('retry' | 'offline' | 'resume' | 'finishing') report back to the caller's UI.
   async function upload(file, { progress = () => {}, state = () => {} } = {}) {
-    const info = await probe(file);
-    const started = await post('upload/start', { name: file.name, type: file.type, size: file.size, duration: info.duration, width: info.width, height: info.height });
-    if (info.thumb) fetch('/api/media/thumb?id=' + started.id, { method: 'PUT', headers: { 'content-type': 'image/jpeg' }, body: info.thumb }).catch(() => {});
-    const parts = [], began = Date.now();
+    let job = open.get(file);
+    if (!job) {
+      const info = await probe(file);
+      const started = await steady(() => post('upload/start', { name: file.name, type: file.type, size: file.size, duration: info.duration, width: info.width, height: info.height }), state);
+      if (info.thumb) fetch('/api/media/thumb?id=' + started.id, { method: 'PUT', headers: { 'content-type': 'image/jpeg' }, body: info.thumb }).catch(() => {});
+      job = { id: started.id, size: started.part_size, count: started.parts, done: [], thumb: Boolean(info.thumb) };
+      open.set(file, job);
+    }
+    const began = Date.now(), resumedAt = job.done.length * job.size;
     try {
-      for (let part = 1; part <= started.parts; part++) {
-        const offset = (part - 1) * started.part_size, blob = file.slice(offset, Math.min(file.size, offset + started.part_size));
-        for (let attempt = 1; ; attempt++) {
+      for (let part = job.done.length + 1; part <= job.count; part++) {
+        const offset = (part - 1) * job.size, blob = file.slice(offset, Math.min(file.size, offset + job.size));
+        for (let failures = 0; ;) {
           try {
-            parts.push(await sendPart(started.id, part, blob, loaded => {
-              const sent = offset + loaded, seconds = (Date.now() - began) / 1000;
-              progress(sent, file.size, seconds > 2 && sent ? Math.round((file.size - sent) / (sent / seconds)) : 0);
+            job.done.push(await sendPart(job.id, part, blob, loaded => {
+              const sent = offset + loaded, seconds = (Date.now() - began) / 1000, rate = (sent - resumedAt) / seconds;
+              progress(sent, file.size, seconds > 2 && rate > 0 ? Math.round((file.size - sent) / rate) : 0);
             }));
             break;
           } catch (error) {
-            if (attempt >= 8 || (error.status && error.status < 500 && error.status !== 429)) throw error;
+            if (error.status && error.status < 500 && error.status !== 429) throw Object.assign(error, { final: true });
+            if (!error.status) {
+              // No answer at all: the connection dropped. Wait for it; this part goes again from its start.
+              // A drop while the dashboard answers at once is not the network: give up after a few.
+              state('offline', part);
+              const waited = Date.now();
+              await waitForNetwork();
+              if (Date.now() - waited < 9000 && ++failures >= 8) throw new Error('The upload keeps getting cut off. Click Retry.');
+              state('resume', part);
+              continue;
+            }
+            // The server answered with an error: try a few more times, a little later each time.
+            if (++failures >= 8) throw error;
             state('retry', part);
-            // Wait for the connection to come back, then back off a little more each time (max 30 s).
-            if (!navigator.onLine) await new Promise(resolve => addEventListener('online', resolve, { once: true }));
-            await new Promise(resolve => setTimeout(resolve, Math.min(30000, 2000 * attempt)));
+            await new Promise(resolve => setTimeout(resolve, Math.min(30000, 2000 * failures)));
           }
         }
       }
       state('finishing');
-      const { item } = await post('upload/complete', { id: started.id, parts });
-      return { ...item, thumb: info.thumb ? '/api/media/thumb/' + started.id : '' };
+      const { item } = await steady(() => post('upload/complete', { id: job.id, parts: job.done }), state);
+      open.delete(file);
+      return { ...item, thumb: job.thumb ? '/api/media/thumb/' + job.id : '' };
     } catch (error) {
-      post('upload/abort', { id: started.id }).catch(() => {});
+      // Kept open for Retry unless the server refused the upload itself (closed, too big, signed out).
+      if (error.final || error.status === 401) {
+        open.delete(file);
+        if (error.status !== 401) post('upload/abort', { id: job.id }).catch(() => {});
+      }
       throw error;
     }
   }
+  // What each upload state shows in a queue row.
+  const stateText = (step, part) => step === 'retry' ? `Server hiccup, retrying part ${part}…`
+    : step === 'offline' ? 'No connection, waiting for the network…'
+    : step === 'resume' ? 'Connection back, resuming…' : 'Finishing…';
   // Copies one library file into one ad account, step by step, until Meta has all of it.
   // Rate limits, network drops and Meta hiccups are retried from the last confirmed offset, not from zero.
   const sleep = seconds => new Promise(resolve => setTimeout(resolve, seconds * 1000));
@@ -143,7 +201,7 @@ const VionyxLibrary = (() => {
   }
   const waitText = (seconds, throttled) => !seconds ? 'Waiting for a slot…'
     : throttled ? `Meta is rate-limiting this account; resuming in ${seconds > 90 ? Math.ceil(seconds / 60) + ' min' : seconds + 's'}` : `Network or Meta hiccup; retrying in ${seconds}s`;
-  return { megabytes, clock, probe, upload, post, check, copy, waitText };
+  return { megabytes, clock, probe, upload, post, check, copy, waitText, stateText };
 })();
 
 const mediaLibrary = (() => {
@@ -270,7 +328,7 @@ const mediaLibrary = (() => {
     const copies = element('div', 'ml-qcopies');
     row.append(name, bar, state, copies);
     get('queue').append(row);
-    return { row, bar, state, copies };
+    return { row, bar, state, copies, file };
   }
   // Ad accounts that receive every new upload right after it lands in the library (remembered on this browser).
   const AUTO = 'vionyx_media_auto';
@@ -329,7 +387,7 @@ const mediaLibrary = (() => {
             ui.bar.value = Math.floor(sent * 100 / size);
             ui.state.textContent = `${megabytes(sent)} / ${megabytes(size)}` + (left ? ` · ${clock(left)} left` : '');
           },
-          state: (step, part) => { ui.state.textContent = step === 'retry' ? `Network hiccup, retrying part ${part}…` : 'Finishing…'; }
+          state: (step, part) => { ui.state.textContent = VionyxLibrary.stateText(step, part); ui.state.dataset.wait = String(step === 'offline'); }
         });
         ui.bar.value = 100;
         ui.state.textContent = 'Added to library ✓';
@@ -342,10 +400,43 @@ const mediaLibrary = (() => {
       } catch (error) {
         ui.state.textContent = error.message;
         ui.state.dataset.error = 'true';
+        ui.state.dataset.wait = 'false';
+        failedUploads.add(ui);
+        const retry = element('button', 'ml-qretry', 'Retry');
+        retry.type = 'button';
+        retry.onclick = () => runUploads([ui]);
+        ui.state.append(' ', retry);
       }
+      renderRetryAll();
     };
-    const pending = [...jobs];
+    await runUploads(jobs.map(job => job.ui), work);
+  }
+  // Failed uploads keep what was sent: Retry (one row, or all) goes on from the first missing part.
+  const failedUploads = new Set();
+  let uploadWork = null;
+  async function runUploads(rows, work = uploadWork) {
+    uploadWork = work;
+    for (const ui of rows) {
+      failedUploads.delete(ui);
+      delete ui.state.dataset.error;
+      ui.state.textContent = 'Waiting…';
+    }
+    renderRetryAll();
+    const pending = rows.map(ui => ({ file: ui.file, ui }));
     await Promise.all(Array.from({ length: Math.min(2, pending.length) }, async () => { while (pending.length) await work(pending.shift()); }));
+  }
+  function renderRetryAll() {
+    let bar = get('queue').querySelector('.ml-qhead');
+    if (!failedUploads.size) { bar?.remove(); return; }
+    if (!bar) {
+      bar = element('div', 'ml-qhead');
+      const button = element('button', 'btn', '');
+      button.type = 'button';
+      button.onclick = () => runUploads([...failedUploads].filter(ui => ui.row.isConnected));
+      bar.append(button);
+      get('queue').prepend(bar);
+    }
+    bar.firstChild.textContent = `Retry ${failedUploads.size} failed upload${failedUploads.size === 1 ? '' : 's'}`;
   }
   // ---- detail drawer
   async function openDetail(id) {

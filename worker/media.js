@@ -2,7 +2,8 @@
 // after upload (an R2 lifecycle rule on the media/ prefix deletes it), long enough to copy it into ad accounts;
 // the row, thumbnail and the list of accounts that have it stay. Copying into another account after that
 // pulls the video back from an account that already has it on Meta (images: Meta's copy_from).
-// Browsers upload in 48 MiB parts (each request stays under the platform body limit).
+// Browsers upload in 16 MiB parts: each request stays far under the platform body limit, and a dropped
+// connection loses at most one part. Uploads opened before the change keep their 48 MiB parts (part_size).
 const MEDIA_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS media_library (
     id TEXT PRIMARY KEY,
@@ -28,7 +29,8 @@ const MEDIA_SCHEMA = [
   )`,
   'CREATE INDEX IF NOT EXISTS media_library_list ON media_library (status, kind, created_at)'
 ];
-const MEDIA_PART = 48 * 1024 * 1024;
+const MEDIA_PART = 16 * 1024 * 1024, MEDIA_PART_OLD = 48 * 1024 * 1024;
+const mediaPart = row => Number(row.part_size) || MEDIA_PART_OLD;
 const MEDIA_TYPES = {
   'video/mp4': ['video', 4 * 1024 * 1024 * 1024],
   'video/quicktime': ['video', 4 * 1024 * 1024 * 1024],
@@ -45,7 +47,9 @@ let mediaSchemaReady = null;
 
 async function mediaSchema(db) {
   if (!mediaSchemaReady) {
-    mediaSchemaReady = db.batch(MEDIA_SCHEMA.map(sql => db.prepare(sql))).catch(error => {
+    mediaSchemaReady = db.batch(MEDIA_SCHEMA.map(sql => db.prepare(sql)))
+      .then(() => db.prepare('ALTER TABLE media_library ADD COLUMN part_size INTEGER').run().catch(() => {}))
+      .catch(error => {
       mediaSchemaReady = null;
       throw error;
     });
@@ -104,6 +108,8 @@ async function mediaRoute(request, env, user) {
   try {
     if (!['GET', 'POST', 'PUT'].includes(method)) throw mediaError('Method not allowed.', 405);
     if (method !== 'GET' && request.headers.get('origin') !== url.origin) throw mediaError('Invalid request origin.', 403);
+    // Uploads ask this while the connection is down, to know when to resume.
+    if (method === 'GET' && path === 'ping') return json({ ok: true });
     await mediaReady(env);
     if (method === 'GET' && path === 'list') {
       await mediaSweep(env);
@@ -155,20 +161,20 @@ async function mediaRoute(request, env, user) {
       const name = mediaName(input.name) || 'Untitled';
       const id = crypto.randomUUID();
       const upload = await env.MEDIA.createMultipartUpload(mediaKey(id), { httpMetadata: { contentType: type }, customMetadata: { name, uploaded_by: user.email } });
-      await env.DB.prepare(`INSERT INTO media_library (id, kind, name, type, size, upload_id, status, duration, width, height, uploaded_by, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?, ?, ?)`).bind(
+      await env.DB.prepare(`INSERT INTO media_library (id, kind, name, type, size, upload_id, status, duration, width, height, uploaded_by, created_at, part_size)
+        VALUES (?, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?)`).bind(
         id, kind, name, type, size, upload.uploadId,
         mediaNumber(input.duration, 86400), mediaNumber(input.width, 20000) && Math.round(input.width), mediaNumber(input.height, 20000) && Math.round(input.height),
-        user.email, Date.now()
+        user.email, Date.now(), MEDIA_PART
       ).run();
       return json({ id, part_size: MEDIA_PART, parts: Math.ceil(size / MEDIA_PART) }, 201);
     }
     if (method === 'PUT' && path === 'upload/part') {
       const row = await mediaRow(env, url.searchParams.get('id'));
       if (row.status !== 'uploading' || row.uploaded_by !== user.email) throw mediaError('This upload is not open.', 409);
-      const parts = Math.ceil(row.size / MEDIA_PART), part = Number(url.searchParams.get('part'));
+      const size = mediaPart(row), parts = Math.ceil(row.size / size), part = Number(url.searchParams.get('part'));
       if (!Number.isSafeInteger(part) || part < 1 || part > parts) throw mediaError('Invalid part number.');
-      const expected = part < parts ? MEDIA_PART : row.size - MEDIA_PART * (parts - 1);
+      const expected = part < parts ? size : row.size - size * (parts - 1);
       if (Number(request.headers.get('content-length')) !== expected || !request.body) throw mediaError('Part size does not match the file.', 400);
       const uploaded = await env.MEDIA.resumeMultipartUpload(mediaKey(row.id), row.upload_id).uploadPart(part, request.body);
       return json({ part: uploaded.partNumber, etag: uploaded.etag });
@@ -188,7 +194,7 @@ async function mediaRoute(request, env, user) {
       const input = await mediaJson(request, 200000);
       const row = await mediaRow(env, input.id);
       if (row.status !== 'uploading' || row.uploaded_by !== user.email) throw mediaError('This upload is not open.', 409);
-      const count = Math.ceil(row.size / MEDIA_PART);
+      const count = Math.ceil(row.size / mediaPart(row));
       const parts = Array.isArray(input.parts) ? input.parts.map(item => ({ partNumber: Number(item?.part), etag: String(item?.etag || '') })) : [];
       parts.sort((a, b) => a.partNumber - b.partNumber);
       if (parts.length !== count || parts.some((item, index) => item.partNumber !== index + 1 || !item.etag)) throw mediaError('Some parts are missing. Upload the file again.');

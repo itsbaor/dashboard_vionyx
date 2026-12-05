@@ -772,7 +772,7 @@ const metaPanel = (() => {
         row.bar.value = Math.floor(sent * 100 / size);
         row.state.textContent = `${megabytes(sent)} of ${megabytes(size)}` + (left ? ` · ${clock(left)} left` : '');
       },
-      state: (step, part) => { row.state.textContent = step === 'retry' ? 'Retrying part ' + part + '…' : 'Finishing…'; }
+      state: (step, part) => { row.state.textContent = VionyxLibrary.stateText(step, part); }
     });
   }
   async function uploadMedia(files) {

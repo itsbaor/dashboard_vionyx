@@ -7,7 +7,7 @@ const worker = (await import('data:text/javascript;base64,' + Buffer.from(text).
 const origin = 'https://dashboard.example.test';
 const teamToken = 'team-token-for-local-mock-only-12345678901234567890';
 const account = 'act_100001', account2 = 'act_100002';
-const PART = 48 * 1024 * 1024;
+const PART = 16 * 1024 * 1024;
 const CHUNK = 16 * 1024 * 1024 + 3;
 
 // ---- in-memory D1
@@ -135,7 +135,7 @@ assert.equal((await call('/api/media/upload/start', { cookies: member, source: '
 assert.equal((await call('/api/media/upload/start', { cookies: member, data: { name: 'a.gif', type: 'image/gif', size: 10 } })).status, 400);
 assert.equal((await call('/api/media/upload/start', { cookies: member, data: { name: 'big.mp4', type: 'video/mp4', size: 5 * 1024 ** 3 } })).status, 400);
 
-// Two-part video: 48 MiB + 30 bytes, uploaded part by part.
+// Two-part video: 16 MiB + 30 bytes, uploaded part by part.
 const video = Buffer.alloc(PART + 30);
 for (let i = 0; i < video.length; i += 4096) video[i] = i % 251;
 video.write('TAIL-OF-VIDEO-FILE', video.length - 18);
@@ -146,6 +146,13 @@ assert.equal(part_size, PART);
 assert.equal(parts, 2);
 const put = (part, bytes, cookies = member) => call(`/api/media/upload/part?id=${id}&part=${part}`, { method: 'PUT', cookies, body: bytes, headers: { 'content-length': String(bytes.length) } });
 assert.equal((await put(2, video.subarray(PART, PART + 10))).status, 400);
+// Uploads see whether the dashboard answers again after a dropped connection.
+assert.deepEqual(await (await call('/api/media/ping', { cookies: member })).json(), { ok: true });
+assert.equal((await call('/api/media/ping')).status, 401);
+// An upload opened before parts became 16 MiB keeps its 48 MiB parts.
+sqlite.prepare('UPDATE media_library SET part_size = NULL WHERE id = ?').run(id);
+assert.equal((await put(1, video.subarray(0, PART))).status, 400);
+sqlite.prepare('UPDATE media_library SET part_size = ? WHERE id = ?').run(PART, id);
 assert.equal((await put(1, video.subarray(0, PART), admin)).status, 409);
 const etags = [];
 for (const [part, bytes] of [[2, video.subarray(PART)], [1, video.subarray(0, PART)]]) {
