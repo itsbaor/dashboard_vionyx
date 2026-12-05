@@ -290,7 +290,9 @@ function metaCampaignSpec(form) {
   const adName = metaText(form.adName, 200, 'ad name', true);
   // Each ad is named after its media file (as in the library), so a winning ad can be found again by file.
   const fileNames = Array.isArray(form.creativeNames) ? form.creativeNames.map(item => String(item ?? '').trim().slice(0, 200)) : [];
-  const nameAt = (index, total) => adName ? (total > 1 ? `${adName} | ${index + 1}` : adName) : fileNames[index] || (total > 1 ? `${name} | ${index + 1}` : name);
+  // A name typed for one ad (in the builder tree) wins over the ad set's ad name and the file name.
+  const ownNames = Array.isArray(form.adNames) ? form.adNames.map(item => String(item ?? '').trim().slice(0, 200)) : [];
+  const nameAt = (index, total) => ownNames[index] || (adName ? (total > 1 ? `${adName} | ${index + 1}` : adName) : fileNames[index] || (total > 1 ? `${name} | ${index + 1}` : name));
   const goal = String(form.goal);
   const appId = metaId(form.appId);
   if (!appId || !META_GOALS.has(goal)) throw metaError('Select an app and a supported performance goal.');
@@ -385,12 +387,12 @@ function metaCampaignSpec(form) {
     if (form.media === 'video') {
       const videos = metaList(form.videoIds).map(metaId);
       const imageHash = String(form.thumbnailHash || '');
-      if (!videos.length || videos.length > 20 || videos.some(video => !video)) throw metaError('Select between 1 and 20 videos.');
+      if (!videos.length || videos.length > 50 || videos.some(video => !video)) throw metaError('Select between 1 and 50 videos.');
       if (imageHash && !/^[a-f0-9]{16,64}$/i.test(imageHash)) throw metaError('Choose a valid thumbnail image.');
       creatives = videos.map((video, index) => ({ name: nameAt(index, videos.length), object_story_spec: { ...story, video_data: { video_id: video, ...(imageHash && { image_hash: imageHash }), message, ...(headline && { title: headline }), link_description: description, call_to_action: callToAction } } }));
     } else if (form.media === 'image') {
       const hashes = metaList(form.imageHashes).filter(hash => /^[a-f0-9]{16,64}$/i.test(hash));
-      if (!hashes.length || hashes.length > 20) throw metaError('Select between 1 and 20 image assets.');
+      if (!hashes.length || hashes.length > 50) throw metaError('Select between 1 and 50 image assets.');
       creatives = hashes.map((hash, index) => ({ name: nameAt(index, hashes.length), object_story_spec: { ...story, link_data: { image_hash: hash, link: store.toString(), message, ...(headline && { name: headline }), description, call_to_action: callToAction } } }));
     } else throw metaError('Select a creative format.');
   }

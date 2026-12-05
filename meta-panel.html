@@ -166,6 +166,66 @@
     .meta-step-list .btn{min-height:44px}
     .meta-stage-actions{margin-left:0}
   }
+.mb-bar{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.mb-title{display:grid;gap:3px;flex:1 1 320px}.mb-title b{font-size:17px;color:#18273e}.mb-sub{color:#6a7a90;font-size:12px;font-weight:600}
+.mb-bar .select{height:38px;min-width:150px;font-size:12px}
+.mb-layout{display:grid;grid-template-columns:minmax(250px,320px) minmax(0,1fr);gap:16px;align-items:start}
+@media(max-width:1180px){.mb-layout{grid-template-columns:minmax(0,1fr)}.mb-side{position:static;max-height:none}}
+.mb-side{position:sticky;top:84px;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0;padding:12px;border:1px solid #e3e9f2;border-radius:14px;background:#fafbfe;max-height:calc(100vh - 110px);overflow-y:auto;overflow-x:hidden}
+.mb-side-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}.mb-side-head b{font-size:12px;letter-spacing:.6px;text-transform:uppercase;color:#53627e}
+.meta-card .mb-side .btn{min-height:32px;padding:4px 10px;font-size:12px}
+.mb-hint{margin:0;color:#8592a5;font-size:10.5px;font-weight:600}
+.mb-side-foot{display:flex;flex-wrap:wrap;gap:6px;border-top:1px solid #e7ecf4;padding-top:8px}
+.mb-tree{display:grid;gap:2px;user-select:none}
+.mb-node{display:flex;align-items:center;gap:6px;min-height:30px;padding:3px 6px;border-radius:8px;border:1px solid transparent;cursor:pointer;font-size:12px;color:#2e3f57}
+.mb-node:hover{background:#f0f3fb}
+.mb-node[aria-selected="true"]{background:#eef1ff;border-color:#b9c5ff}
+.mb-node.mb-multi{background:#e4e9ff;border-color:#8293f5}
+.mb-node .mb-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mb-node small{flex:0 1 auto;max-width:40%;overflow:hidden;text-overflow:ellipsis;color:#8592a5;font-size:10px;font-weight:600;white-space:nowrap}
+.mb-c{font-weight:800}.mb-s{margin-left:14px;font-weight:700}.mb-a{margin-left:30px;font-weight:600;color:#53627e}
+.mb-ico{flex:none;width:16px;text-align:center;color:#6175ea}
+.mb-toggle{flex:none;width:18px;height:18px;border:0;background:none;color:#8592a5;cursor:pointer;padding:0}
+.mb-acts{display:none;gap:2px}.mb-node:hover .mb-acts,.mb-node[aria-selected="true"] .mb-acts{display:flex}
+.mb-acts button{width:22px;height:22px;border:1px solid #e1e7f0;border-radius:6px;background:#fff;color:#53627e;font-size:11px;cursor:pointer;padding:0}
+.mb-acts button:hover{border-color:#b9c5ff;color:#3246c2}
+.mb-warn{color:#b42318;font-weight:800}.mb-ok{color:#168866}
+.mb-thumb{flex:none;width:22px;height:22px;border-radius:5px;background:#e8ecf4 center/cover no-repeat}
+.mb-empty{padding:14px;color:#8592a5;font-size:12px;text-align:center}
+.mb-main{min-width:0}
+.mb-editing{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.mb-crumbs{font-size:13px;font-weight:700;color:#2e3f57;overflow-wrap:anywhere}.mb-crumbs small{color:#8592a5;font-weight:600}
+.mb-tabs{display:flex;gap:4px}.mb-tabs button{height:30px;padding:0 11px;border:1px solid #e1e7f0;border-radius:15px;background:#fff;color:#53627e;font:700 11px 'DM Sans';cursor:pointer}
+.mb-tabs button[aria-selected="true"]{background:#536bed;border-color:#536bed;color:#fff}.mb-tabs button:disabled{opacity:.45;cursor:default}
+.mb-issues{margin:0 0 12px;padding:10px 12px 10px 28px;border:1px solid #f5c6c2;border-radius:10px;background:#fef3f2;color:#b42318;font-size:12px;font-weight:600}
+.mb-issues li+li{margin-top:4px}
+.mb-bulk,.mb-ad{padding:14px;border:1px solid #cbd4ff;border-radius:14px;background:#f7f8ff;margin-bottom:14px}
+.mb-bulk h3,.mb-ad h3{margin:0 0 4px;font-size:15px}
+.mb-ad-row{display:flex;gap:12px;align-items:center;margin-bottom:10px}
+.mb-ad-thumb{width:72px;height:72px;border-radius:10px;background:#e8ecf4 center/cover no-repeat;display:grid;place-items:center;color:#94a1b4;font-size:22px}
+.mb-name-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.mb-auto{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:700;color:#3246c2}
+.meta-grid .mb-auto input{width:auto;min-height:0;margin:0}
+.mb-pattern{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:11px;font-weight:700;color:#53627e}
+.meta-grid .mb-pattern input{flex:1 1 200px;min-height:30px;padding:4px 8px;font:600 11px ui-monospace,monospace}
+.mb-pattern small{color:#8592a5;font-weight:600}
+.mb-level-tag{color:#8592a5;font-weight:700}
+.mb-budget-home:empty{display:none}.mb-budget-home{margin:14px 0}
+#meta-create fieldset{padding-bottom:6px;border-bottom:1px solid #edf0f6!important}
+.mj-table td{font-size:12px}
+.mj-name{font-weight:700;color:#22324a;overflow-wrap:anywhere;min-width:220px}
+.mj-name small,.mj-sub{display:block;color:#8592a5;font-size:10.5px;font-weight:600}
+.mq-state[data-s="queued"]{background:#edf1f6;color:#53627e}.mq-state[data-s="running"]{background:#eef1ff;color:#3246c2}.mq-state[data-s="failed"]{background:#fde8e7;color:#b42318}.mq-state[data-s="canceled"]{background:#f1f3f7;color:#7a889c}
+.mj-log td{background:#fafbfe}
+.mj-log ol{margin:0;padding:6px 0 6px 18px;display:grid;gap:3px;font-size:11.5px;max-height:320px;overflow:auto}
+.mj-log li[data-ok="false"]{color:#b42318}
+.mj-log time{color:#8592a5;font-weight:700;margin-right:6px}
+.mb-accounts{display:grid;gap:2px;max-height:300px;overflow:auto;margin:10px 20px 0;padding:6px;border:1px solid #edf0f6;border-radius:12px}
+.mb-accounts label{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer}
+.mb-accounts label:hover{background:#f5f7ff}.mb-accounts small{color:#8592a5;margin-left:auto}
+.mb-dialog-input{display:grid;gap:5px;margin:12px 20px 0;font-size:12px;font-weight:700;color:#53627e}
+.mb-dialog-input input{height:36px;border:1px solid #cdd6e6;border-radius:8px;padding:0 10px;font:600 13px 'DM Sans'}
+.mb-dialog-check{display:flex;align-items:center;gap:7px;margin:10px 20px 0;font-size:12px;font-weight:600}
 </style>
 <section class="view" id="meta-campaigns">
   <p id="meta-feedback" class="meta-status meta-feedback" role="status"></p>
@@ -239,114 +299,154 @@
         <div class="meta-flow-footer"><p id="meta-edit-result" class="meta-status" role="status"></p><div class="meta-buttons meta-stage-actions"><button class="btn" type="button" id="meta-cancel">Cancel</button><button class="btn primary" type="submit">Save changes</button></div></div>
       </form>
     </dialog>
-    <section class="card meta-card" id="meta-builder-card" aria-label="Create an app campaign" hidden>
-      <ol id="meta-steps" class="meta-step-list" aria-label="Campaign setup steps">
-        <li><button class="btn" type="button" data-step="0" aria-current="step">Campaign</button></li>
-        <li><button class="btn" type="button" data-step="1">Budget &amp; timing</button></li>
-        <li><button class="btn" type="button" data-step="2">Audience</button></li>
-        <li><button class="btn" type="button" data-step="3">Creative</button></li>
-        <li><button class="btn" type="button" data-step="4">Review</button></li>
-      </ol>
-      <form id="meta-create" novalidate>
-        <fieldset data-stage="0">
-          <legend tabindex="-1">Campaign and app</legend>
-          <div class="meta-grid">
-            <label>Campaign name<input name="name" required maxlength="180"></label>
-            <label>Ad set name<input name="adsetName" maxlength="180" placeholder="Blank = campaign name"></label>
-<label>Ad name<input name="adName" maxlength="180" placeholder="Blank = media file name"></label>
-            <label class="meta-span">App in this ad account<select id="meta-app-pick" aria-describedby="meta-app-note"><option value="">Select an ad account first</option></select><span id="meta-app-note" class="meta-note">Chọn app để tự điền Meta App ID và Google Play URL. Không thấy app thì vẫn nhập tay bên dưới.</span></label>
-            <label>Meta App ID<input name="appId" inputmode="numeric" pattern="[0-9]{5,32}" required></label>
-            <label>Google Play URL<input name="storeUrl" type="url" required placeholder="https://play.google.com/store/apps/details?id=…"></label>
-            <label>Performance goal<select name="goal"><option value="APP_INSTALLS">App installs</option><option value="OFFSITE_CONVERSIONS">In-app events</option><option value="VALUE">Target ROAS (value)</option><option value="LINK_CLICKS">Link clicks</option></select></label>
-            <label id="meta-event-field" hidden>App event<select name="event"><option value="PURCHASE">Purchase</option><option value="COMPLETE_REGISTRATION">Complete registration</option><option value="START_TRIAL">Start trial</option><option value="SUBSCRIBE">Subscribe</option><option value="CONTENT_VIEW">Content view</option><option value="AD_IMPRESSION">In-app ad impression</option></select></label>
-          </div>
-        </fieldset>
-        <fieldset data-stage="1" hidden>
-          <legend tabindex="-1">Budget and schedule</legend>
-          <div class="meta-grid">
-            <label>Budget level<select name="budgetLevel"><option value="adset">Ad set (ABO)</option><option value="campaign">Campaign (CBO)</option></select></label>
-            <label>Budget type<select name="budgetType"><option value="daily_budget">Daily</option><option value="lifetime_budget">Lifetime</option></select></label>
-            <label><span>Budget <span class="meta-currency"></span></span><input name="budget" inputmode="decimal" required></label>
-            <label>Bid strategy<select name="bidStrategy"><option value="LOWEST_COST_WITHOUT_CAP">Highest volume</option><option value="LOWEST_COST_WITH_BID_CAP">Bid cap (ABO)</option><option value="LOWEST_COST_WITH_MIN_ROAS">Minimum ROAS (ABO)</option></select></label>
-            <label id="meta-bid-field" hidden><span>Bid cap <span class="meta-currency"></span></span><input name="bid" inputmode="decimal"></label>
-            <label id="meta-roas-field" hidden>Minimum ROAS (x)<input name="targetRoas" type="number" min="0.1" max="100" step="0.1" inputmode="decimal" placeholder="e.g. 1.5"></label>
-            <p id="meta-roas-note" class="meta-note meta-span" hidden>Minimum ROAS needs the Target ROAS (value) performance goal and an app event such as Purchase.</p>
-            <label>Start time<input name="start" type="datetime-local"></label>
-            <label>End time<input name="end" type="datetime-local"></label>
-            <p class="meta-note meta-span">Dates use this browser’s time zone.</p>
-          </div>
-        </fieldset>
-        <fieldset data-stage="2" hidden>
-          <legend tabindex="-1">Audience and placements</legend>
-          <div class="meta-grid">
-            <label>Include countries (ISO codes)<input name="countries" placeholder="Leave blank for worldwide"></label>
-            <label>Exclude countries (ISO codes)<input name="excludedCountries" value="SG, TW" placeholder="SG, TW"></label>
-            <p class="meta-note meta-span">If no countries are entered, targeting is worldwide. Singapore and Taiwan are excluded by default; edit this list as needed.</p>
-            <label>Minimum age<input name="ageMin" type="number" value="18" min="18" max="65" required></label>
-            <label>Maximum age<input name="ageMax" type="number" value="65" min="18" max="65" required></label>
-            <label>Gender<select name="gender"><option value="">All</option><option value="1">Men</option><option value="2">Women</option></select></label>
-            <div class="meta-span meta-locales"><div class="meta-locales-head"><b>Languages</b><span class="meta-note" id="meta-locale-summary">All languages</span><input type="search" id="meta-locale-search" placeholder="Search language…" aria-label="Search languages"><button type="button" class="btn" id="meta-locale-clear">Clear</button></div><div class="meta-locale-list" id="meta-locale-list" role="group" aria-label="Languages"><span class="meta-note">Loading languages…</span></div></div>
-<label>Audience mode<select name="advantageAudience"><option value="yes">Advantage+ audience</option><option value="no">Original audience</option></select></label>
-            <label>Placement mode<select name="placementMode"><option value="auto">Automatic</option><option value="manual">Manual platforms</option></select></label>
-            <label id="meta-placement-field" hidden>Platforms<select name="placements" multiple size="4"><option value="facebook">Facebook</option><option value="instagram">Instagram</option><option value="audience_network">Audience Network</option><option value="messenger">Messenger</option></select></label>
-          </div>
-        </fieldset>
-        <fieldset data-stage="3" hidden>
-          <legend tabindex="-1">Ad and creative</legend>
-          <div class="meta-grid">
-            <label>Creative format<select name="media"><option value="image">Images</option><option value="video">Videos</option><option value="existing">Reuse a Meta creative</option></select></label>
-            <label id="meta-page-field">Facebook Page<select name="pageId"></select></label>
-            <label id="meta-ig-field">Instagram user ID (optional)<input name="instagramId" inputmode="numeric"></label>
-            <div id="meta-media-field" class="meta-media meta-span">
-              <div class="meta-media-head">
-                <b id="meta-media-title">Images</b>
-                <div class="view-switch" id="meta-media-source" role="group" aria-label="Media source"><button type="button" data-source="library" aria-pressed="true">Team library</button><button type="button" data-source="account" aria-pressed="false">This ad account</button></div>
-                <span class="meta-media-count" id="meta-media-count" aria-live="polite">0 selected</span>
-                <input type="search" id="meta-media-search" placeholder="Search by name" aria-label="Search media">
-                <button type="button" class="btn" id="meta-media-all">Select shown</button><button type="button" class="btn" id="meta-media-none">Clear</button><button type="button" class="btn" id="meta-media-manage" title="Open the Media library page">Manage library ↗</button>
-              </div>
-              <label class="meta-drop" id="meta-drop"><input type="file" id="meta-media-upload" multiple hidden><span id="meta-drop-text">Drop images here or click to upload</span></label>
-              <div class="meta-upload-queue" id="meta-upload-queue" aria-live="polite"></div>
-              <div class="meta-media-grid" id="meta-media-grid" role="group" aria-label="Media library"></div>
-              <select name="imageHash" multiple hidden aria-hidden="true" tabindex="-1"></select>
-              <select name="videoId" multiple hidden aria-hidden="true" tabindex="-1"></select>
-            </div>
-            <label id="meta-thumbnail-field" hidden>Same thumbnail for every video (optional)<select name="thumbnailHash"></select><input id="meta-thumbnail-upload" type="file" accept="image/*" aria-label="Upload a video thumbnail image"><span id="meta-thumbnail-upload-list" class="meta-upload-list" aria-live="polite"></span></label>
-            <label id="meta-existing-field" hidden>Existing creative<select name="creativeId"></select></label>
-            <label id="meta-headline-field">Headline<input name="headline" maxlength="250"></label>
-            <label id="meta-description-field">Description<input name="description" maxlength="250"></label>
-            <label id="meta-copy-field" class="meta-span">Primary text<textarea name="message" maxlength="2000"></textarea></label>
-            <div class="meta-buttons meta-span"><button type="button" class="btn" id="meta-load-assets">Reload Meta assets</button><a id="meta-assets-link" target="_blank" rel="noopener noreferrer">Manage assets in Meta</a></div>
-          </div>
-        </fieldset>
-        <fieldset data-stage="4" hidden>
-        <legend tabindex="-1">Review before creating</legend>
-        <dl class="meta-review-fields" id="meta-review"></dl>
-        <p class="meta-note" style="margin-top:12px">Creates one paused campaign and ad set, then one ad for each selected creative. The campaign starts paused.</p>
-        <details>
-          <summary>Attribution and disclosures</summary>
-          <div class="meta-grid">
-            <label>Click window<select name="clickWindow"><option value="0">Meta default</option><option value="1">1 day</option><option value="7">7 days</option></select></label>
-            <label>View window<select name="viewWindow"><option value="0">Default / none</option><option value="1">1 day (with click window)</option></select></label>
-            <label>Special ad categories<select name="categories" multiple size="5"><option value="CREDIT">Credit</option><option value="EMPLOYMENT">Employment</option><option value="HOUSING">Housing</option><option value="FINANCIAL_PRODUCTS_SERVICES">Financial products and services</option><option value="ISSUES_ELECTIONS_POLITICS">Social issues, elections or politics</option></select></label>
-            <label>Beneficiary (if required)<input name="beneficiary" maxlength="200"></label>
-            <label>Payer (if required)<input name="payer" maxlength="200"></label>
-          </div>
-        </details>
-        </fieldset>
-        <div class="meta-created" id="meta-created" hidden><span id="meta-created-text"></span><button type="button" class="btn primary" id="meta-again">Tạo tiếp từ camp này</button><button type="button" class="btn" id="meta-to-list">Về Campaigns</button></div>
-<div class="meta-flow-footer">
-<p id="meta-create-result" class="meta-status" role="status"></p>
-          <div class="meta-buttons meta-stage-actions"><button type="button" id="meta-stage-back" class="btn" hidden>Back</button><button type="button" id="meta-stage-next" class="btn primary">Continue</button><button type="button" id="meta-stage-queue" class="btn" hidden title="Save this campaign to the queue and keep the form, to set up the next one">＋ Add to queue</button><button type="submit" id="meta-stage-submit" class="btn primary" hidden>Create paused campaign</button></div>
+    <section class="card meta-card" id="meta-builder-card" aria-label="Campaign builder" hidden>
+      <div class="mb-bar">
+        <div class="mb-title"><b id="meta-build-count">No campaigns yet</b><span class="mb-sub" id="meta-build-sub">Build several campaigns, then create them all at once. The server creates them: you can close this tab.</span></div>
+        <div class="meta-buttons">
+          <select id="meta-template-pick" class="select" aria-label="Apply a template"><option value="">Templates…</option></select>
+          <button class="btn" type="button" id="meta-template-save" title="Save the selected campaign's settings (without media) as a template">Save as template</button>
+          <button class="btn" type="button" id="meta-build-check" title="Check every campaign with Meta without creating anything">Check all</button>
+          <button class="btn primary" type="button" id="meta-build-submit">Create campaigns</button>
         </div>
-      </form>
-    </section>
-    <section class="card meta-card mq-card" id="meta-queue-card" aria-label="Campaign queue" hidden>
-      <div class="mq-head">
-        <div><h3>Campaign queue <span class="mq-count" id="meta-queue-count"></span></h3><p class="meta-note">Edit several campaigns here at once. One still copying or processing videos waits by itself and is created as soon as Meta is ready: keep this tab open.</p></div>
-        <div class="meta-buttons"><button type="button" class="btn" id="meta-queue-clear">Remove created</button><button type="button" class="btn primary" id="meta-queue-run">Create all</button></div>
       </div>
-      <div class="tablewrap"><table class="mq-table"><thead><tr><th>#</th><th>Campaign name</th><th>Ad account</th><th>Budget</th><th>Countries</th><th>Media</th><th>Status</th><th></th></tr></thead><tbody id="meta-queue-body"></tbody></table></div>
+      <div class="mb-layout">
+        <aside class="mb-side" aria-label="Campaign structure">
+          <div class="mb-side-head"><b>Campaign structure</b><button type="button" class="btn" id="meta-add-campaign" title="New campaign in the selected ad account">＋ Campaign</button></div>
+          <p class="mb-hint">Ctrl/⌘+click to pick several · Shift+click for a range · then edit them together</p>
+          <div id="meta-tree" class="mb-tree" role="tree" aria-label="Campaigns, ad sets and ads" aria-multiselectable="true"></div>
+          <div class="mb-side-foot"><button type="button" class="btn" id="meta-copy-accounts" title="Copy the selected campaigns into other ad accounts">Copy to ad accounts…</button><button type="button" class="btn" id="meta-clear-tree">Clear all</button></div>
+        </aside>
+        <div class="mb-main">
+          <div class="mb-editing">
+            <div class="mb-crumbs" id="meta-editing"></div>
+            <div class="mb-tabs" id="meta-level-tabs" role="tablist" aria-label="Level"><button type="button" role="tab" data-go="campaign">1. Campaign</button><button type="button" role="tab" data-go="adset">2. Ad set</button><button type="button" role="tab" data-go="creative">3. Ads &amp; creative</button></div>
+          </div>
+          <ul class="mb-issues" id="meta-issues" hidden></ul>
+          <section class="mb-bulk" id="meta-bulk" hidden aria-label="Edit several">
+            <h3 id="meta-bulk-title">Edit several</h3>
+            <p class="meta-note" id="meta-bulk-note">Fill only what should change. Empty fields keep each item's own value.</p>
+            <div class="meta-grid">
+              <label><span>Budget <small class="meta-note" id="meta-bulk-budget-note"></small></span><input id="meta-bulk-budget" inputmode="decimal" placeholder="Keep"></label>
+              <label>Include countries<input id="meta-bulk-countries" placeholder="Keep · e.g. US, GB"></label>
+              <label>Exclude countries<input id="meta-bulk-excluded" placeholder="Keep"></label>
+              <label>Minimum age<input id="meta-bulk-agemin" type="number" min="18" max="65" placeholder="Keep"></label>
+              <label>Maximum age<input id="meta-bulk-agemax" type="number" min="18" max="65" placeholder="Keep"></label>
+              <label>Gender<select id="meta-bulk-gender"><option value="keep">Keep</option><option value="">All</option><option value="1">Men</option><option value="2">Women</option></select></label>
+              <label>Start time<input id="meta-bulk-start" type="datetime-local"></label>
+              <label>Primary text<input id="meta-bulk-message" placeholder="Keep"></label>
+              <label>Name suffix<input id="meta-bulk-suffix" placeholder="Keep · e.g. _v2"></label>
+            </div>
+            <div class="meta-buttons" style="margin-top:14px"><button type="button" class="btn primary" id="meta-bulk-apply">Apply to selected</button><button type="button" class="btn" id="meta-bulk-dup">Duplicate selected</button><button type="button" class="btn" id="meta-bulk-delete">Delete selected</button><button type="button" class="btn" id="meta-bulk-cancel">Back to one item</button></div>
+          </section>
+          <section class="mb-ad" id="meta-ad-panel" hidden aria-label="Ad">
+            <div class="mb-ad-row"><span class="mb-ad-thumb" id="meta-ad-thumb"></span><div><h3 id="meta-ad-file">Ad</h3><p class="meta-note" id="meta-ad-source"></p></div></div>
+            <div class="meta-grid"><label class="meta-span">Ad name<input id="meta-ad-name" maxlength="200" placeholder="Blank = ad set ad name, or the file name"></label></div>
+            <p class="meta-note">Text, headline, Page and call to action come from the ad set. Each media file is one ad.</p>
+            <div class="meta-buttons"><button type="button" class="btn" id="meta-ad-remove">Remove this ad</button><button type="button" class="btn" id="meta-ad-adset">Edit the ad set</button></div>
+          </section>
+          <form id="meta-create" novalidate>
+            <fieldset data-level="campaign">
+              <legend tabindex="-1">Campaign</legend>
+              <div class="meta-grid">
+                <label class="meta-span"><span class="mb-name-head">Campaign name <span class="mb-auto"><input type="checkbox" id="meta-auto-name"> Auto-generate</span></span><input name="name" required maxlength="180"><span class="mb-pattern" id="meta-pattern-row" hidden>Pattern <input id="meta-name-pattern" spellcheck="false" aria-label="Campaign name pattern"> <small>{app} {geo} {goal} {account} {date} {n}</small></span></label>
+                <label class="meta-span">App in this ad account<select id="meta-app-pick" aria-describedby="meta-app-note"><option value="">Select an ad account first</option></select><span id="meta-app-note" class="meta-note">Chọn app để tự điền Meta App ID và Google Play URL. Không thấy app thì vẫn nhập tay bên dưới.</span></label>
+                <label>Meta App ID<input name="appId" inputmode="numeric" pattern="[0-9]{5,32}" required></label>
+                <label>Google Play URL<input name="storeUrl" type="url" required placeholder="https://play.google.com/store/apps/details?id=…"></label>
+                <label>Budget level<select name="budgetLevel"><option value="adset">Ad set (ABO)</option><option value="campaign">Campaign (CBO)</option></select></label>
+                <label>Budget type<select name="budgetType"><option value="daily_budget">Daily</option><option value="lifetime_budget">Lifetime</option></select></label>
+                <label>Special ad categories<select name="categories" multiple size="3"><option value="CREDIT">Credit</option><option value="EMPLOYMENT">Employment</option><option value="HOUSING">Housing</option><option value="FINANCIAL_PRODUCTS_SERVICES">Financial products and services</option><option value="ISSUES_ELECTIONS_POLITICS">Social issues, elections or politics</option></select></label>
+              </div>
+              <div class="mb-budget-home" data-home="campaign"></div>
+            </fieldset>
+            <fieldset data-level="adset" data-part="adset">
+              <legend tabindex="-1">Ad set · delivery and budget</legend>
+              <div class="meta-grid">
+                <label class="meta-span"><span class="mb-name-head">Ad set name <span class="mb-auto"><input type="checkbox" id="meta-auto-adset"> Auto-generate</span></span><input name="adsetName" maxlength="180" placeholder="Blank = campaign name"><span class="mb-pattern" id="meta-adset-pattern-row" hidden>Pattern <input id="meta-adset-pattern" spellcheck="false" aria-label="Ad set name pattern"> <small>{geo} {age} {gender} {goal} {n}</small></span></label>
+                <label>Performance goal<select name="goal"><option value="APP_INSTALLS">App installs</option><option value="OFFSITE_CONVERSIONS">In-app events</option><option value="VALUE">Target ROAS (value)</option><option value="LINK_CLICKS">Link clicks</option></select></label>
+                <label id="meta-event-field" hidden>App event<select name="event"><option value="PURCHASE">Purchase</option><option value="COMPLETE_REGISTRATION">Complete registration</option><option value="START_TRIAL">Start trial</option><option value="SUBSCRIBE">Subscribe</option><option value="CONTENT_VIEW">Content view</option><option value="AD_IMPRESSION">In-app ad impression</option></select></label>
+              </div>
+              <div class="mb-budget-home" data-home="adset">
+                <div class="meta-grid" id="meta-budget-block">
+                  <label><span>Budget <span class="meta-currency"></span> <small class="mb-level-tag" id="meta-budget-tag"></small></span><input name="budget" inputmode="decimal" required></label>
+                  <label>Bid strategy<select name="bidStrategy"><option value="LOWEST_COST_WITHOUT_CAP">Highest volume</option><option value="LOWEST_COST_WITH_BID_CAP">Bid cap (ABO)</option><option value="LOWEST_COST_WITH_MIN_ROAS">Minimum ROAS (ABO)</option></select></label>
+                  <label id="meta-bid-field" hidden><span>Bid cap <span class="meta-currency"></span></span><input name="bid" inputmode="decimal"></label>
+                  <label id="meta-roas-field" hidden>Minimum ROAS (x)<input name="targetRoas" type="number" min="0.1" max="100" step="0.1" inputmode="decimal" placeholder="e.g. 1.5"></label>
+                  <p id="meta-roas-note" class="meta-note meta-span" hidden>Minimum ROAS needs the Target ROAS (value) performance goal and an app event such as Purchase.</p>
+                </div>
+              </div>
+              <div class="meta-grid">
+                <label>Start time<input name="start" type="datetime-local"></label>
+                <label>End time<input name="end" type="datetime-local"></label>
+                <p class="meta-note">Dates use this browser’s time zone.</p>
+              </div>
+              <details>
+                <summary>Attribution and EU disclosures</summary>
+                <div class="meta-grid">
+                  <label>Click window<select name="clickWindow"><option value="0">Meta default</option><option value="1">1 day</option><option value="7">7 days</option></select></label>
+                  <label>View window<select name="viewWindow"><option value="0">Default / none</option><option value="1">1 day (with click window)</option></select></label>
+                  <label>Beneficiary (if required)<input name="beneficiary" maxlength="200"></label>
+                  <label>Payer (if required)<input name="payer" maxlength="200"></label>
+                </div>
+              </details>
+            </fieldset>
+            <fieldset data-level="adset" data-part="audience">
+              <legend tabindex="-1">Ad set · audience and placements</legend>
+              <div class="meta-grid">
+                <label>Include countries (ISO codes)<input name="countries" placeholder="Leave blank for worldwide"></label>
+                <label>Exclude countries (ISO codes)<input name="excludedCountries" value="SG, TW" placeholder="SG, TW"></label>
+                <p class="meta-note">Blank = worldwide. Singapore and Taiwan are excluded by default.</p>
+                <label>Minimum age<input name="ageMin" type="number" value="18" min="18" max="65" required></label>
+                <label>Maximum age<input name="ageMax" type="number" value="65" min="18" max="65" required></label>
+                <label>Gender<select name="gender"><option value="">All</option><option value="1">Men</option><option value="2">Women</option></select></label>
+                <div class="meta-span meta-locales"><div class="meta-locales-head"><b>Languages</b><span class="meta-note" id="meta-locale-summary">All languages</span><input type="search" id="meta-locale-search" placeholder="Search language…" aria-label="Search languages"><button type="button" class="btn" id="meta-locale-clear">Clear</button></div><div class="meta-locale-list" id="meta-locale-list" role="group" aria-label="Languages"><span class="meta-note">Loading languages…</span></div></div>
+                <label>Audience mode<select name="advantageAudience"><option value="yes">Advantage+ audience</option><option value="no">Original audience</option></select></label>
+                <label>Placement mode<select name="placementMode"><option value="auto">Automatic</option><option value="manual">Manual platforms</option></select></label>
+                <label id="meta-placement-field" hidden>Platforms<select name="placements" multiple size="4"><option value="facebook">Facebook</option><option value="instagram">Instagram</option><option value="audience_network">Audience Network</option><option value="messenger">Messenger</option></select></label>
+              </div>
+            </fieldset>
+            <fieldset data-level="adset" data-part="creative">
+              <legend tabindex="-1">Ads and creative</legend>
+              <div class="meta-grid">
+                <label>Creative format<select name="media"><option value="video">Videos</option><option value="image">Images</option><option value="existing">Reuse a Meta creative</option></select></label>
+                <label id="meta-page-field">Facebook Page<select name="pageId"></select></label>
+                <label id="meta-ig-field">Instagram user ID (optional)<input name="instagramId" inputmode="numeric"></label>
+                <div id="meta-media-field" class="meta-media meta-span">
+                  <div class="meta-media-head">
+                    <b id="meta-media-title">Videos</b>
+                    <div class="view-switch" id="meta-media-source" role="group" aria-label="Media source"><button type="button" data-source="library" aria-pressed="true">Team library</button><button type="button" data-source="account" aria-pressed="false">This ad account</button></div>
+                    <span class="meta-media-count" id="meta-media-count" aria-live="polite">0 selected</span>
+                    <input type="search" id="meta-media-search" placeholder="Search by name" aria-label="Search media">
+                    <button type="button" class="btn" id="meta-media-all">Select shown</button><button type="button" class="btn" id="meta-media-none">Clear</button><button type="button" class="btn" id="meta-media-manage" title="Open the Media library page">Manage library ↗</button>
+                  </div>
+                  <label class="meta-drop" id="meta-drop"><input type="file" id="meta-media-upload" multiple hidden><span id="meta-drop-text">Drop videos here or click to upload</span></label>
+                  <div class="meta-upload-queue" id="meta-upload-queue" aria-live="polite"></div>
+                  <div class="meta-media-grid" id="meta-media-grid" role="group" aria-label="Media library"></div>
+                  <select name="imageHash" multiple hidden aria-hidden="true" tabindex="-1"></select>
+                  <select name="videoId" multiple hidden aria-hidden="true" tabindex="-1"></select>
+                </div>
+                <label id="meta-thumbnail-field" hidden>Same thumbnail for every video (optional)<select name="thumbnailHash"></select><input id="meta-thumbnail-upload" type="file" accept="image/*" aria-label="Upload a video thumbnail image"><span id="meta-thumbnail-upload-list" class="meta-upload-list" aria-live="polite"></span></label>
+                <label id="meta-existing-field" hidden>Existing creative<select name="creativeId"></select></label>
+                <label id="meta-headline-field">Headline<input name="headline" maxlength="250"></label>
+                <label id="meta-description-field">Description<input name="description" maxlength="250"></label>
+                <label>Ad name<input name="adName" maxlength="180" placeholder="Blank = media file name"></label>
+                <label id="meta-copy-field" class="meta-span">Primary text<textarea name="message" maxlength="2000"></textarea></label>
+                <div class="meta-buttons meta-span"><button type="button" class="btn" id="meta-load-assets">Reload Meta assets</button><a id="meta-assets-link" target="_blank" rel="noopener noreferrer">Manage assets in Meta</a></div>
+              </div>
+            </fieldset>
+            <div class="meta-flow-footer">
+              <p id="meta-create-result" class="meta-status" role="status"></p>
+              <div class="meta-buttons meta-stage-actions"><button type="button" class="btn" id="meta-node-add-adset">＋ Ad set</button><button type="button" class="btn" id="meta-node-dup">Duplicate</button><button type="button" class="btn" id="meta-node-delete">Delete</button></div>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+    <section class="card meta-card mj-card" id="meta-jobs-card" aria-label="Campaign jobs" hidden>
+      <div class="mq-head">
+        <div><h3>Created by the server <span class="mq-count" id="meta-jobs-count"></span></h3><p class="meta-note" id="meta-jobs-note">Each campaign copies its media, waits for Meta to finish the videos, then is created paused. You can close this tab: the server keeps going.</p></div>
+        <div class="meta-buttons"><select class="select" id="meta-jobs-scope" hidden aria-label="Whose jobs"><option value="mine">My jobs</option><option value="all">Everyone</option></select><button type="button" class="btn" id="meta-jobs-refresh">↻ Refresh</button></div>
+      </div>
+      <div class="tablewrap"><table class="mq-table mj-table"><thead><tr><th>Campaign</th><th>Ad account</th><th>Ads</th><th>Status</th><th>Started</th><th></th></tr></thead><tbody id="meta-jobs-body"></tbody></table></div>
     </section>
   </div>
 </section>

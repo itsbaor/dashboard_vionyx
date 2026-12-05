@@ -3,21 +3,20 @@ const metaPanel = (() => {
   const form = get('create');
   const edit = get('editor');
   const dialog = get('editor-dialog');
-  const stages = [...form.querySelectorAll('[data-stage]')];
-  const stepButtons = [...get('steps').querySelectorAll('button')];
   const field = name => form.elements.namedItem(name);
   const editField = name => edit.elements.namedItem(name);
   let accounts = [], rows = [], trail = [], cursors = [''], next = '', editing = null;
   let readGeneration = 0, assetGeneration = 0, busy = false;
-  let stage = 0, reached = 0;
   let loadedAccount = '';
   let apps = [];
   const mediaInfo = new Map();
-  let uploading = 0, pushing = 0, pollTimer = 0;
+  let uploading = 0, pollTimer = 0;
   const libPicked = new Set(), libState = new Map();
-  let library = { video: [], image: [] }, libraryError = '';
+  let library = { video: [], image: [] }, libraryError = '', libraryAccount = '';
+  // The campaign builder's tree (see "campaign builder" below) and the node the form is editing.
+  let build = { campaigns: [] }, sel = null;
   let mediaSource = localStorage.getItem('vionyx_media_source') === 'account' ? 'account' : 'library';
-  const MEDIA_LIMIT = 20;
+  const MEDIA_LIMIT = 50;
   const current = () => accounts.find(row => row.id === get('account').value);
   const rootScope = () => trail.at(-1);
   const rowType = () => !rootScope() ? 'campaign' : rootScope().type === 'campaign' ? 'adset' : 'ad';
@@ -74,6 +73,7 @@ const metaPanel = (() => {
       select.add(option);
     }
     for (const option of select.options) if (previous.includes(option.value)) option.selected = true;
+    if (select !== get('account') && !select.multiple && previous[0] && select.value !== previous[0]) select.add(new Option(previous[0] + ' (not listed)', previous[0], true, true));
   }
   function button(label, handler) {
     const item = document.createElement('button');
@@ -137,6 +137,7 @@ const metaPanel = (() => {
     toggleAccounts(false);
     get('account-btn').focus();
     if (get('account').value === id) return;
+    if (!get('builder-card').hidden && selC()) return moveCampaign(selC(), id);
     get('account').value = id;
     renderAccounts();
     setupAccount();
@@ -163,6 +164,7 @@ const metaPanel = (() => {
       libPicked.clear();
       libState.clear();
       library = { video: [], image: [] };
+      libraryAccount = '';
       apps = [];
       get('app-pick').replaceChildren(new Option('Select an ad account first', ''));
       closeEditor();
@@ -207,7 +209,7 @@ const metaPanel = (() => {
       if (!session.connected) return;
       accounts = await collect('accounts');
       renderAccounts();
-      renderQueue();
+      builderReady();
       if (!current() && accounts.filter(item => Number(item.account_status) === 1).length === 1) {
         get('account').value = accounts.find(item => Number(item.account_status) === 1).id;
         renderAccounts();
@@ -252,6 +254,7 @@ const metaPanel = (() => {
       libPicked.clear();
       libState.clear();
       library = { video: [], image: [] };
+      libraryAccount = '';
       get('upload-queue').replaceChildren();
       loadedAccount = account?.id || '';
     }
@@ -260,7 +263,6 @@ const metaPanel = (() => {
     link.href = 'https://www.facebook.com/adsmanager/manage/campaigns' + (account ? '?act=' + account.id.slice(4) : '');
     render();
     syncStudioButtons();
-    if (!get('builder-card').hidden && stage === 4) renderReview();
     if (account) await Promise.all([loadRows(), loadAssets(), ...(changed ? [loadApps()] : [])]);
   }
   async function loadApps() {
@@ -501,14 +503,14 @@ const metaPanel = (() => {
     for (const key of ['pageId', 'message']) field(key).required = mode !== 'existing';
     field('creativeId').required = mode === 'existing';
     for (const key of ['imageHash', 'videoId', 'thumbnailHash']) field(key).required = false;
+    placeBudget();
     renderMedia();
   }
   function syncStudioButtons() {
-    get('new').disabled = busy || !current();
+    const drafts = build.campaigns.length;
+    get('new').disabled = busy || (!current() && !drafts);
+    get('new').textContent = drafts ? `Campaign builder (${drafts})` : 'New campaign';
     get('refresh').disabled = busy || !current();
-    for (const item of stepButtons) item.disabled = busy || Number(item.dataset.step) > reached;
-    get('stage-next').disabled = busy || !current();
-    get('stage-submit').disabled = busy || !current();
   }
   function showStudio(builder, focus = false) {
     get('builder-card').hidden = !builder;
@@ -518,97 +520,12 @@ const metaPanel = (() => {
     get('new').hidden = builder;
     get('search').hidden = builder;
     get('status-filter').hidden = builder;
-    get('studio-heading').textContent = builder ? 'Create app campaign' : 'Campaign manager';
+    get('studio-heading').textContent = builder ? 'Campaign builder' : 'Campaign manager';
     get('studio-description').textContent = builder
-      ? 'Set up Android App Promotion in the selected ad account.'
+      ? 'Build several campaigns in one tree, edit them together, then create them all. The server does the work: you can close this tab.'
       : 'Find and manage campaigns, ad sets and ads in the selected account.';
-    if (builder) showStage(stage, false);
     if (focus) get('studio-heading').focus();
     syncStudioButtons();
-  }
-  function renderReview() {
-    const review = get('review');
-    const selected = key => field(key).selectedOptions[0]?.textContent.trim() || '—';
-    const label = new Intl.NumberFormat('en', { style: 'currency', currency: currency() });
-    let budget = '—';
-    try { budget = label.format(major(minor(field('budget').value))); } catch {}
-    const names = [
-      ['Ad account', current()?.name],
-      ['Campaign', field('name').value],
-      ['Meta App ID', field('appId').value],
-      ['Performance goal', selected('goal') + (['OFFSITE_CONVERSIONS', 'VALUE'].includes(field('goal').value) ? ' · ' + selected('event') : '') + (field('bidStrategy').value === 'LOWEST_COST_WITH_MIN_ROAS' ? ' · minimum ' + field('targetRoas').value + 'x ROAS' : '')],
-      ['Budget', budget + ' · ' + selected('budgetLevel') + ' · ' + selected('budgetType')],
-      ['Bid strategy', selected('bidStrategy')],
-      ['Schedule', [field('start').value || 'Starts when eligible', field('end').value].filter(Boolean).join(' → ').replaceAll('T', ' ')],
-      ['Countries', (countries(field('countries').value).length ? countries(field('countries').value).join(', ') : 'Worldwide') + ' · exclude ' + (countries(field('excludedCountries').value).join(', ') || 'none')],
-      ['Audience', `${field('ageMin').value}–${field('ageMax').value} · ${selected('gender')} · ${selected('advantageAudience')}`],
-      ['Languages', localeSummary()],
-      ['Placements', field('placementMode').value === 'auto' ? 'Automatic' : [...field('placements').selectedOptions].map(option => option.textContent).join(', ')],
-      ['Creatives / ads', field('media').value === 'existing' ? '1 existing creative' : (field('media').value === 'video' ? field('videoId').selectedOptions.length : field('imageHash').selectedOptions.length) + ' selected asset(s) → matching ads'],
-      ['Initial status', 'Paused']
-    ];
-    review.replaceChildren(...names.map(([name, value]) => {
-      const group = document.createElement('div');
-      const term = document.createElement('dt'), detail = document.createElement('dd');
-      term.textContent = name; detail.textContent = value || '—'; group.append(term, detail);
-      return group;
-    }));
-  }
-  function showStage(index, focus = true) {
-    stage = index;
-    stages.forEach((section, i) => { section.hidden = i !== stage; });
-    stepButtons.forEach((button, i) => {
-      if (i === stage) button.setAttribute('aria-current', 'step');
-      else button.removeAttribute('aria-current');
-      button.dataset.complete = String(i < reached);
-    });
-    get('stage-back').hidden = stage === 0;
-    get('stage-next').hidden = stage === stages.length - 1;
-    get('stage-submit').hidden = stage !== stages.length - 1;
-    get('stage-queue').hidden = stage !== stages.length - 1;
-    if (stage === stages.length - 1) renderReview();
-    if (focus) stages[stage].querySelector('legend').focus();
-    syncStudioButtons();
-  }
-  function checkStage(index) {
-    showStage(index, false);
-    const invalid = [...stages[index].querySelectorAll('input, select, textarea')]
-      .find(control => !control.closest('label[hidden]') && !control.checkValidity());
-    if (invalid) { invalid.reportValidity(); return false; }
-    let error = '';
-    try {
-      if (index === 0) {
-        const url = new URL(field('storeUrl').value);
-        if (url.origin !== 'https://play.google.com' || url.pathname !== '/store/apps/details' || !url.searchParams.get('id')) {
-          throw new Error('Enter the Google Play details link for your Android app.');
-        }
-      }
-      if (index === 1) {
-        minor(field('budget').value);
-        if (field('bid').required) minor(field('bid').value);
-        const start = field('start').value, end = field('end').value;
-        if (end && Date.parse(end) <= Math.max(Date.now(), Date.parse(start) || 0)) throw new Error('End time must be in the future and after the start.');
-      }
-      if (index === 3 && field('media').value !== 'existing') {
-        // Files still copying into the account or processing on Meta are fine: the queue waits for them.
-        if (uploading) throw new Error('Wait for the uploads from this computer to finish.');
-        if (!chosenTotal()) throw new Error(mediaKind() === 'video' ? 'Select at least one video.' : 'Select at least one image.');
-        if (chosenTotal() > MEDIA_LIMIT) throw new Error(`Select up to ${MEDIA_LIMIT} per campaign.`);
-      }
-      if (index === 2) {
-        const selected = countries(field('countries').value), excluded = countries(field('excludedCountries').value);
-        if (selected.length > 70 || selected.some(code => !/^[A-Z]{2}$/.test(code)) || excluded.length > 70 || excluded.some(code => !/^[A-Z]{2}$/.test(code))) throw new Error('Use two-letter country codes such as VN, US, or GB.');
-        if (Number(field('ageMin').value) > Number(field('ageMax').value)) throw new Error('Maximum age must be at least the minimum age.');
-        if (field('placementMode').value === 'manual' && !field('placements').selectedOptions.length) throw new Error('Select at least one placement.');
-      }
-    } catch (problem) { error = problem.message; }
-    message(error, Boolean(error), 'create-result');
-    return !error;
-  }
-  function nextStage() {
-    if (busy || !current() || stage >= stages.length - 1 || !checkStage(stage)) return;
-    reached = Math.max(reached, stage + 1);
-    showStage(stage + 1);
   }
   get('connect').onsubmit = event => {
     event.preventDefault();
@@ -618,9 +535,6 @@ const metaPanel = (() => {
   };
   get('disconnect').onclick = () => write(async () => {
     await api('disconnect', {}, {});
-    form.reset();
-    stage = reached = 0;
-    conditionalFields();
     connection({ connected: false });
   });
   get('account').onchange = setupAccount;
@@ -649,23 +563,8 @@ const metaPanel = (() => {
   get('search').oninput = () => render();
   get('status-filter').onchange = () => render();
   get('refresh').onclick = () => loadRows();
-  get('new').onclick = () => showStudio(true, true);
+  get('new').onclick = () => create();
   get('manager-return').onclick = () => goTo('campaigns');
-  // After creating: keep every field and start the next campaign from this one, or go back to the list.
-  get('again').onclick = () => {
-    get('created').hidden = true;
-    showStage(0);
-    field('name').focus();
-    field('name').select();
-  };
-  get('to-list').onclick = () => {
-    get('created').hidden = true;
-    form.reset();
-    stage = reached = 0;
-    conditionalFields();
-    goTo('campaigns');
-  };
-  form.addEventListener('input', () => { get('created').hidden = true; });
   get('locale-search').oninput = () => {
     const query = get('locale-search').value.trim().toLowerCase();
     for (const label of get('locale-list').querySelectorAll('label')) label.hidden = Boolean(query) && !label.textContent.toLowerCase().includes(query);
@@ -675,16 +574,6 @@ const metaPanel = (() => {
     for (const box of get('locale-list').querySelectorAll('input')) box.checked = false;
     get('locale-summary').textContent = localeSummary();
   };
-  get('stage-next').onclick = nextStage;
-  get('stage-back').onclick = () => { message('', false, 'create-result'); showStage(stage - 1); };
-  stepButtons.forEach(item => {
-    item.onclick = () => {
-      const next = Number(item.dataset.step);
-      if (next > stage && !checkStage(stage)) return;
-      message('', false, 'create-result');
-      showStage(next);
-    };
-  });
   get('load-assets').onclick = () => loadAssets();
   const mediaKind = () => field('media').value === 'video' ? 'video' : 'image';
   const mediaSelect = () => field(mediaKind() === 'video' ? 'videoId' : 'imageHash');
@@ -693,14 +582,13 @@ const metaPanel = (() => {
   const megabytes = bytes => bytes >= 1073741824 ? (bytes / 1073741824).toFixed(2) + ' GB' : Math.max(0.1, bytes / 1048576).toFixed(1) + ' MB';
   const libRows = () => library[mediaKind()] || [];
   const libKey = id => mediaKind() + ':' + id;
-  // Library items picked but not yet copied into this ad account still count toward the ad total.
-  const pendingPicks = () => libRows().filter(row => libPicked.has(libKey(row.id)) && !row.meta_id).length;
-  const chosenTotal = () => mediaChosen().length + pendingPicks();
+  // Library files are picked as they are: the server copies them into the ad account when it creates the campaign.
+  const libCount = () => [...libPicked].filter(key => key.startsWith(mediaKind() + ':')).length;
+  const chosenTotal = () => mediaChosen().length + libCount();
   function mediaCount() {
     const kind = mediaKind(), chosen = mediaChosen(), total = chosenTotal();
     const waiting = kind === 'video' ? chosen.filter(option => !mediaInfo.get('video:' + option.value)?.ready).length : 0;
-    const copying = pendingPicks();
-    get('media-count').textContent = `${total} selected · ${total} ad${total === 1 ? '' : 's'}` + (copying ? ` · ${copying} copying to this account` : '') + (waiting ? ` · ${waiting} processing` : '') + (total > MEDIA_LIMIT ? ` · max ${MEDIA_LIMIT}` : '');
+    get('media-count').textContent = `${total} selected · ${total} ad${total === 1 ? '' : 's'}` + (waiting ? ` · ${waiting} processing on Meta` : '') + (total > MEDIA_LIMIT ? ` · max ${MEDIA_LIMIT}` : '');
     get('media-count').dataset.error = String(total > MEDIA_LIMIT);
   }
   function tileShell(name, pressed, thumbUrl, kind) {
@@ -740,10 +628,11 @@ const metaPanel = (() => {
     const { tile, thumb } = tileShell(option.text, option.selected, info.thumb, kind);
     if (kind === 'video') videoBadge(thumb, info, 'Ready');
     tile.onclick = () => {
-      if (!option.selected && chosenTotal() >= MEDIA_LIMIT) return message(`Select up to ${MEDIA_LIMIT} per campaign.`, true, 'create-result');
+      if (!option.selected && chosenTotal() >= MEDIA_LIMIT) return message(`Select up to ${MEDIA_LIMIT} per ad set.`, true, 'create-result');
       option.selected = !option.selected;
       tile.setAttribute('aria-pressed', String(option.selected));
       mediaCount();
+      commitSoon();
     };
     return tile;
   }
@@ -812,73 +701,29 @@ const metaPanel = (() => {
       if (current()?.id !== account) return;
       const keep = rows => rows.map(row => ({ ...row, meta_id: row.meta_id || [...library.video, ...library.image].find(item => item.id === row.id)?.meta_id || '' }));
       library = { video: keep(videos), image: keep(images) };
+      libraryAccount = account;
     } catch (error) {
       libraryError = error.message;
     }
     renderMedia();
   }
-  function selectMeta(kind, metaId, name) {
+  function selectMeta(kind, metaId, name, thumb = '') {
     const select = field(kind === 'video' ? 'videoId' : 'imageHash');
     let option = [...select.options].find(item => item.value === metaId);
     if (!option) { option = new Option(name, metaId); select.add(option, 1); }
+    if (thumb && !mediaInfo.get(kind + ':' + metaId)?.thumb) mediaInfo.set(kind + ':' + metaId, { ...mediaInfo.get(kind + ':' + metaId), thumb });
     option.selected = true;
     if (kind === 'video' && !mediaInfo.get('video:' + metaId)?.ready) mediaInfo.set('video:' + metaId, { ...mediaInfo.get('video:' + metaId), state: 'processing', ready: false });
   }
   function toggleLibrary(row) {
-    const kind = mediaKind(), key = libKey(row.id);
-    if (libPicked.has(key)) {
-      libPicked.delete(key);
-      const option = row.meta_id && [...mediaSelect().options].find(item => item.value === row.meta_id);
-      if (option) option.selected = false;
-    } else {
-      if (chosenTotal() >= MEDIA_LIMIT) return message(`Select up to ${MEDIA_LIMIT} per campaign.`, true, 'create-result');
+    const key = libKey(row.id);
+    if (libPicked.has(key)) libPicked.delete(key);
+    else {
+      if (chosenTotal() >= MEDIA_LIMIT) return message(`Select up to ${MEDIA_LIMIT} per ad set.`, true, 'create-result');
       libPicked.add(key);
-      libState.delete(row.id);
-      if (row.meta_id) { selectMeta(kind, row.meta_id, row.name); if (kind === 'video') pollVideos(); }
-      else queuePush(row, kind);
     }
     renderMedia();
-  }
-  // Copies picked library files into the selected ad account, two at a time.
-  const pushQueue = [];
-  let pushWorkers = 0;
-  function queuePush(row, kind) {
-    if (libState.get(row.id)?.pushing) return;
-    libState.set(row.id, { pushing: true, progress: 0 });
-    pushing++;
-    pushQueue.push({ row, kind, account: current()?.id });
-    while (pushWorkers < 4 && pushQueue.length) runPushes();
-  }
-  async function runPushes() {
-    pushWorkers++;
-    while (pushQueue.length) {
-      const { row, kind, account } = pushQueue.shift();
-      try {
-        const show = state => {
-          if (current()?.id !== account) throw new Error('Ad account changed.');
-          libState.set(row.id, { pushing: true, ...state });
-          if (mediaKind() === kind && mediaSource === 'library') renderMedia();
-        };
-        const result = await VionyxLibrary.copy(row, account, progress => show({ progress }), (seconds, reason) => show({ progress: libState.get(row.id)?.progress || 0, waiting: seconds, reason }));
-        const metaId = result.id || result.hash;
-        if (current()?.id === account) {
-          row.meta_id = metaId;
-          libState.delete(row.id);
-          if (libPicked.has(kind + ':' + row.id)) selectMeta(kind, metaId, row.name);
-          if (kind === 'video') pollVideos(true);
-        }
-      } catch (error) {
-        if (current()?.id === account) {
-          libState.set(row.id, { error: error.message });
-          libPicked.delete(kind + ':' + row.id);
-          message(`${row.name}: ${error.message}`, true, 'create-result');
-        }
-      } finally {
-        pushing--;
-        if (mediaKind() === kind) renderMedia();
-      }
-    }
-    pushWorkers--;
+    commitSoon();
   }
   async function deleteLibrary(row) {
     if (!await confirmDialog({ title: 'Delete from the team library?', rows: [['File', `<b>${esc(row.name)}</b>`]], intro: 'Ads already created from it keep running; it just can no longer be copied to new ad accounts.', confirmText: 'Delete', tone: 'danger' })) return;
@@ -992,11 +837,13 @@ const metaPanel = (() => {
       }
     }
     renderMedia();
+    commitSoon();
   };
   get('media-none').onclick = () => {
     for (const option of mediaSelect().options) option.selected = false;
     for (const key of [...libPicked]) if (key.startsWith(mediaKind() + ':')) libPicked.delete(key);
     renderMedia();
+    commitSoon();
   };
   get('media-upload').onchange = event => { const files = [...event.target.files]; event.target.value = ''; uploadMedia(files); };
   const drop = get('drop');
@@ -1038,24 +885,46 @@ const metaPanel = (() => {
       field('bidStrategy').value = 'LOWEST_COST_WITH_MIN_ROAS';
     }
     conditionalFields();
-    if (event.target.name === 'media') loadAssets();
+    if (event.target.name === 'media') { libPicked.clear(); loadAssets(); }
+    commitSoon();
   };
-  // --- campaign queue -----------------------------------------------------------------------------------------
-  // The form becomes a draft: its payload, its ad account and its media (library file IDs, so another account
-  // can get its own copy). Drafts are edited in the queue table, then created one by one in the background:
-  // copy media into the account, wait until Meta has processed every video, create. The form stays free.
-  const QUEUE_KEY = 'vionyx_campaign_queue_v1';
+  form.addEventListener('input', () => commitSoon());
+  form.addEventListener('submit', event => event.preventDefault());
+  // --- campaign builder: a tree of campaigns → ad sets → ads -------------------------------------------------
+  // The form edits one node of the tree at a time. A campaign owns its name, app, budget level and type (and
+  // the budget under CBO); an ad set owns delivery, audience, creative and its media files (and the budget
+  // under ABO). Each media file is one ad. The tree is kept in this browser until it is submitted; then the
+  // server copies the media, waits for Meta and creates every campaign (see the jobs table).
+  const PATTERN_KEY = 'vionyx_name_patterns';
+  const CAMPAIGN_KEYS = ['name', 'appId', 'storeUrl', 'budgetLevel', 'budgetType', 'categories'];
+  const BUDGET_KEYS = ['budget', 'bidStrategy', 'bid', 'targetRoas'];
+  const ADSET_KEYS = ['adsetName', 'goal', 'event', 'start', 'end', 'clickWindow', 'viewWindow', 'beneficiary', 'payer', 'countries', 'excludedCountries', 'ageMin', 'ageMax', 'gender', 'locales', 'advantageAudience', 'placementMode', 'placements', 'media', 'pageId', 'instagramId', 'thumbnailHash', 'creativeId', 'headline', 'description', 'message', 'adName'];
+  const keysFor = (lvl, budgetLevel) => lvl === 'campaign' ? [...CAMPAIGN_KEYS, ...(budgetLevel === 'campaign' ? BUDGET_KEYS : [])] : [...ADSET_KEYS, ...(budgetLevel === 'campaign' ? [] : BUDGET_KEYS)];
+  const pick = (state, keys) => Object.fromEntries(keys.filter(key => key in state).map(key => [key, state[key]]));
+  const clone = value => JSON.parse(JSON.stringify(value));
+  const uid = () => crypto.randomUUID();
   const sleep = seconds => new Promise(resolve => setTimeout(resolve, seconds * 1000));
-  let queue = [];
-  try { queue = JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]').map(d => ({ ...d, status: ['done', 'error'].includes(d.status) ? d.status : 'draft', note: d.status === 'done' ? d.note : d.status === 'error' ? d.note : '' })); } catch { queue = []; }
-  const saveQueue = () => { try { localStorage.setItem(QUEUE_KEY, JSON.stringify(queue)); } catch {} };
-  const draftDecimals = d => new Intl.NumberFormat('en', { style: 'currency', currency: d.currency || 'USD' }).resolvedOptions().maximumFractionDigits;
-  const SKIP_STATE = new Set(['videoId', 'imageHash']);
+  const ACTIVE_JOB = ['queued', 'waiting', 'running'];
+  let patterns = { campaign: '{app}_{geo}_{goal}_{date}', adset: '{geo}_{age}_{gender}' };
+  try { patterns = { ...patterns, ...JSON.parse(localStorage.getItem(PATTERN_KEY) || '{}') }; } catch {}
+  let buildFor = null, multi = [], anchor = null, issues = {}, checked = new Set();
+  let loadingNode = false, defaults = null, localesReady = false, commitTimer = 0;
+  const buildKey = () => 'vionyx_builder_v2:' + ((typeof sessionUser !== 'undefined' && sessionUser?.email) || '');
+  function saveBuild() {
+    try { localStorage.setItem(buildKey(), JSON.stringify({ campaigns: build.campaigns, sel })); }
+    catch { message('This browser could not save the builder (storage is full).', true, 'create-result'); }
+  }
+  const findC = id => build.campaigns.find(c => c.id === id);
+  const findS = (c, id) => c?.adsets.find(s => s.id === id);
+  const selC = () => sel && findC(sel.c);
+  const selS = () => sel?.s ? findS(selC(), sel.s) : null;
+  const level = () => !selC() ? '' : sel.a != null ? 'ad' : sel.s ? 'adset' : 'campaign';
+  const accountName = id => accounts.find(item => item.id === id)?.name || id;
   function formState() {
     const state = {};
     for (const element of form.elements) {
-      if (!element.name || SKIP_STATE.has(element.name) || element.type === 'file' || element.type === 'submit' || element.type === 'button') continue;
-      if (element.type === 'checkbox' || element.type === 'radio') { if (element.checked) (state[element.name] ||= []).push(element.value); else state[element.name] ||= []; }
+      if (!element.name || ['videoId', 'imageHash'].includes(element.name) || ['file', 'submit', 'button'].includes(element.type)) continue;
+      if (element.type === 'checkbox' || element.type === 'radio') { state[element.name] ||= []; if (element.checked) state[element.name].push(element.value); }
       else if (element.multiple) state[element.name] = [...element.selectedOptions].map(option => option.value);
       else state[element.name] = element.value;
     }
@@ -1063,269 +932,906 @@ const metaPanel = (() => {
   }
   function restoreForm(state) {
     for (const element of form.elements) {
-      if (!element.name || !(element.name in state) || SKIP_STATE.has(element.name) || element.type === 'file') continue;
+      if (!element.name || !(element.name in state) || ['videoId', 'imageHash'].includes(element.name) || element.type === 'file') continue;
       const value = state[element.name];
-      if (element.type === 'checkbox' || element.type === 'radio') element.checked = value.includes(element.value);
-      else if (element.multiple) for (const option of element.options) option.selected = value.includes(option.value);
+      if (element.type === 'checkbox' || element.type === 'radio') element.checked = [].concat(value || []).includes(element.value);
+      else if (element.multiple) for (const option of element.options) option.selected = [].concat(value || []).includes(option.value);
       else {
         if (element.tagName === 'SELECT' && value && ![...element.options].some(option => option.value === value)) element.add(new Option(value, value));
-        element.value = value;
+        element.value = value ?? '';
       }
     }
   }
-  // Checks every step and returns the payload the create call needs (media IDs are filled in when it runs).
-  function buildDraft() {
-    for (let index = 0; index < stages.length; index++) if (!checkStage(index)) return null;
-    const data = new FormData(form);
-    const input = Object.fromEntries(data);
+  function blankCampaign(account = current()) {
+    return {
+      id: uid(), account: account?.id || '', accountName: account?.name || '', currency: account?.currency || 'USD', auto: true, appName: '',
+      data: pick(defaults, [...CAMPAIGN_KEYS, ...BUDGET_KEYS]),
+      adsets: [{ id: uid(), auto: true, data: pick(defaults, [...ADSET_KEYS, ...BUDGET_KEYS]), media: [] }]
+    };
+  }
+  // Ad set and campaign merged into one form state; the budget comes from whichever level owns it.
+  function merged(c, s) {
+    const cbo = c.data.budgetLevel === 'campaign';
+    return { ...defaults, ...pick(s?.data || {}, ADSET_KEYS), ...pick(c.data, CAMPAIGN_KEYS), ...pick(cbo ? c.data : s?.data || {}, BUDGET_KEYS) };
+  }
+  // --- names --------------------------------------------------------------------------------------------------
+  const GOAL_TAG = { APP_INSTALLS: 'INSTALL', OFFSITE_CONVERSIONS: 'EVENT', VALUE: 'ROAS', LINK_CLICKS: 'CLICK' };
+  const tag = value => String(value || '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  function appTag(c) {
+    let name = c.appName || apps.find(app => app.id === c.data.appId)?.name || '';
+    if (!name) try { name = new URL(c.data.storeUrl).searchParams.get('id')?.split('.').pop() || ''; } catch {}
+    return tag(name) || 'APP';
+  }
+  const geoTag = data => countries(String(data.countries || '')).join('-') || 'WW';
+  const fill = (pattern, values) => pattern.replace(/\{(\w+)\}/g, (all, key) => key in values ? values[key] : all).replace(/_{2,}/g, '_').replace(/^_|_$/g, '').slice(0, 180);
+  const campaignName = c => fill(patterns.campaign, { app: appTag(c), geo: geoTag(c.adsets[0]?.data || {}), goal: GOAL_TAG[c.adsets[0]?.data.goal] || '', account: tag(c.accountName), date: new Date().toLocaleDateString('en-CA').replaceAll('-', ''), n: build.campaigns.indexOf(c) + 1 });
+  const adsetName = (c, s) => fill(patterns.adset, { geo: geoTag(s.data), age: `${s.data.ageMin || 18}-${s.data.ageMax || 65}`, gender: s.data.gender === '1' ? 'M' : s.data.gender === '2' ? 'F' : 'ALL', goal: GOAL_TAG[s.data.goal] || '', n: c.adsets.indexOf(s) + 1 });
+  function rename(c) {
+    for (const s of c.adsets) if (s.auto) s.data.adsetName = adsetName(c, s);
+    if (c.auto) uniqueNames();
+  }
+  // Auto names stay unique in the builder, in tree order: the first keeps the name, later ones get _2, _3…
+  function uniqueNames() {
+    const taken = new Set(build.campaigns.filter(c => !c.auto).map(c => c.data.name));
+    for (const c of build.campaigns) {
+      if (!c.auto) continue;
+      const base = campaignName(c);
+      let name = base, k = 2;
+      while (taken.has(name)) name = `${base}_${k++}`;
+      taken.add(name);
+      c.data.name = name;
+    }
+  }
+  // --- the selected node <-> the form ---------------------------------------------------------------------------
+  const libReady = () => libraryAccount === current()?.id;
+  function currentMedia(previous = []) {
+    if (field('media').value === 'existing') return [];
+    const kind = mediaKind(), account = current()?.id || '', out = [];
+    const old = new Map(previous.map(item => [item.lib || item.metaId, item]));
+    for (const row of libRows()) if (libPicked.has(libKey(row.id))) out.push({ ...old.get(row.id), lib: row.id, metaId: '', account: '', name: row.name, thumb: row.thumb || '' });
+    // A library pick whose list is not loaded yet, or a Meta file the account list did not return, is kept.
+    for (const item of previous) {
+      if (item.lib && !libReady() && libPicked.has(kind + ':' + item.lib)) out.push(item);
+      if (!item.lib && !mediaSelect().querySelector(`option[value="${CSS.escape(item.metaId)}"]`)) out.push(item);
+    }
+    for (const option of mediaChosen()) out.push({ ...old.get(option.value), lib: '', metaId: option.value, account, name: option.text.replace(/ \(not listed\)$/, '').trim(), thumb: mediaInfo.get(kind + ':' + option.value)?.thumb || old.get(option.value)?.thumb || '' });
+    const order = new Map(previous.map((item, index) => [item.lib || item.metaId, index]));
+    const seen = new Set();
+    return out.filter(item => !seen.has(item.lib || item.metaId) && seen.add(item.lib || item.metaId))
+      .sort((a, b) => (order.get(a.lib || a.metaId) ?? 1e9) - (order.get(b.lib || b.metaId) ?? 1e9));
+  }
+  function applyMedia(s) {
+    libPicked.clear();
+    for (const option of [...field('videoId').options, ...field('imageHash').options]) option.selected = false;
+    const kind = mediaKind();
+    for (const item of s?.media || []) {
+      if (item.lib) libPicked.add(kind + ':' + item.lib);
+      else if (item.account === current()?.id) selectMeta(kind, item.metaId, item.name, item.thumb);
+    }
+    if (s?.media.length && s.media.every(item => !item.lib)) mediaSource = 'account';
+    else if (s?.media.some(item => item.lib)) mediaSource = 'library';
+    renderMedia();
+    if (kind === 'video') pollVideos(true);
+  }
+  function commit() {
+    clearTimeout(commitTimer);
+    if (loadingNode || get('builder-card').hidden) return;
+    const c = selC(), lvl = level();
+    if (!c || !['campaign', 'adset'].includes(lvl)) return;
+    const state = formState();
+    if (!localesReady) delete state.locales;
+    if (lvl === 'campaign') {
+      const before = c.data.budgetLevel;
+      Object.assign(c.data, pick(state, keysFor('campaign', state.budgetLevel)));
+      c.appName = apps.find(app => app.id === c.data.appId)?.name || (c.data.appId === c.appId ? c.appName : '');
+      c.appId = c.data.appId;
+      // Switching ABO <-> CBO hands the amount to the level that now owns it.
+      if (before !== state.budgetLevel) {
+        if (state.budgetLevel === 'adset') { for (const s of c.adsets) if (!s.data.budget) Object.assign(s.data, pick(c.data, BUDGET_KEYS)); }
+        else if (!c.data.budget) Object.assign(c.data, pick(c.adsets[0]?.data || {}, BUDGET_KEYS));
+      }
+    } else {
+      const s = selS();
+      if (!s) return;
+      Object.assign(s.data, pick(state, keysFor('adset', c.data.budgetLevel)));
+      s.media = currentMedia(s.media);
+    }
+    rename(c);
+    delete issues[c.id];
+    checked.delete(c.id);
+    saveBuild();
+  }
+  // Typing updates the tree a moment later; auto names follow the fields they are built from.
+  function commitSoon() {
+    if (loadingNode) return;
+    clearTimeout(commitTimer);
+    commitTimer = setTimeout(() => {
+      commit();
+      const c = selC();
+      if (c && level() === 'campaign' && c.auto && document.activeElement !== field('name')) field('name').value = c.data.name;
+      if (c && level() === 'adset' && selS()?.auto && document.activeElement !== field('adsetName')) field('adsetName').value = selS().data.adsetName;
+      renderTree();
+      renderIssues();
+    }, 250);
+  }
+  async function loadNode() {
+    const c = selC();
+    renderTree();
+    if (!c) return showLevel('');
+    loadingNode = true;
     try {
-      input.budget = minor(input.budget);
-      if (input.bidStrategy === 'LOWEST_COST_WITH_BID_CAP') input.bid = minor(input.bid);
-      if (input.bidStrategy === 'LOWEST_COST_WITH_MIN_ROAS') input.targetRoas = Number(input.targetRoas);
-      else delete input.targetRoas;
-      input.countries = countries(input.countries);
-      input.excludedCountries = countries(input.excludedCountries);
-      input.placements = input.placementMode === 'manual' ? data.getAll('placements') : [];
-      if (input.placementMode === 'manual' && !input.placements.length) throw new Error('Select at least one manual placement.');
-      input.categories = data.getAll('categories');
-      input.thumbnailHash = data.get('thumbnailHash') || '';
-      input.locales = data.getAll('locales').map(Number);
-      input.advantageAudience = input.advantageAudience === 'yes';
-      input.start = iso(input.start);
-      input.end = iso(input.end);
-      delete input.videoId; delete input.imageHash;
-    } catch (error) { message(error.message, true, 'create-result'); return null; }
-    const account = current(), kind = field('media').value, media = [];
-    if (kind !== 'existing') {
-      for (const option of mediaChosen()) {
-        const lib = libRows().find(row => row.meta_id === option.value);
-        media.push({ lib: lib?.id || '', metaId: option.value, account: account.id, name: option.text.trim() });
+      if (c.account && get('account').value !== c.account && accounts.some(item => item.id === c.account)) {
+        get('account').value = c.account;
+        renderAccounts();
+        await setupAccount();
       }
-      for (const row of libRows()) if (libPicked.has(libKey(row.id)) && !row.meta_id) media.push({ lib: row.id, metaId: '', account: '', name: row.name });
+      if (selC() !== c) return;
+      const s = selS() || c.adsets[0];
+      form.reset();
+      restoreForm(merged(c, s));
+      if (localesReady) setLocales(s?.data.locales);
+      get('app-pick').value = apps.some(app => app.id === c.data.appId) ? c.data.appId : '';
+      get('auto-name').checked = Boolean(c.auto);
+      get('auto-adset').checked = Boolean(s?.auto);
+      get('name-pattern').value = patterns.campaign;
+      get('adset-pattern').value = patterns.adset;
+      conditionalFields();
+      get('locale-summary').textContent = localeSummary();
+      applyMedia(s);
+      if (field('media').value !== 'existing') loadAssets();
+    } finally {
+      loadingNode = false;
     }
-    return { id: crypto.randomUUID(), account: account.id, accountName: account.name, currency: account.currency, kind, input, media, form: formState(), status: 'draft', note: '' };
+    showLevel(level());
   }
-  function addDraft(draft) {
-    queue.push(draft);
-    saveQueue();
-    renderQueue();
-    return draft;
+  function placeBudget() {
+    const cbo = field('budgetLevel').value === 'campaign';
+    form.querySelector(`.mb-budget-home[data-home="${cbo ? 'campaign' : 'adset'}"]`).append(get('budget-block'));
+    get('budget-tag').textContent = cbo ? '· campaign budget (CBO)' : '· this ad set (ABO)';
   }
-  async function waitVideos(d, ids) {
-    let delay = 8;
-    for (;;) {
-      let rows;
-      try { rows = (await api('video-status', { account: d.account, ids: ids.slice(0, 50).join(',') })).rows; delay = 8; }
-      catch (error) { if (error.status === 401) throw error; delay = Math.min(120, error.status === 429 ? Math.max(60, delay * 2) : delay * 2); }
-      if (rows) {
-        const failed = rows.filter(video => video.state === 'error');
-        if (failed.length) throw new Error(`Meta could not process ${failed.length} video${failed.length === 1 ? '' : 's'}. Remove ${failed.length === 1 ? 'it' : 'them'} and try again.`);
-        const ready = rows.filter(video => video.ready).length;
-        if (ready >= ids.length) return;
-        d.note = `Meta is processing videos: ${ready}/${ids.length} ready`;
-        renderQueue();
-      }
-      await sleep(delay);
+  function showLevel(lvl) {
+    const bulk = multi.length > 1;
+    const c = selC(), s = selS();
+    get('bulk').hidden = !bulk;
+    get('ad-panel').hidden = bulk || lvl !== 'ad';
+    form.hidden = bulk || !['campaign', 'adset'].includes(lvl);
+    for (const set of form.querySelectorAll('fieldset[data-level]')) set.hidden = set.dataset.level !== lvl;
+    get('node-add-adset').hidden = !c;
+    get('pattern-row').hidden = !get('auto-name').checked;
+    get('adset-pattern-row').hidden = !get('auto-adset').checked;
+    field('name').readOnly = Boolean(c?.auto);
+    field('adsetName').readOnly = Boolean(s?.auto);
+    const tabs = get('level-tabs').querySelectorAll('button');
+    for (const tab of tabs) {
+      tab.disabled = !c;
+      tab.setAttribute('aria-selected', String(!bulk && (tab.dataset.go === lvl || (tab.dataset.go === 'creative' && lvl === 'ad'))));
     }
-  }
-  async function runDraft(d) {
-    if (['waiting', 'creating', 'done'].includes(d.status)) return;
-    d.status = 'waiting'; d.note = 'Starting…'; renderQueue();
-    try {
-      const ids = [];
-      for (const [index, item] of d.media.entries()) {
-        if (item.metaId && item.account === d.account) { ids.push(item.metaId); continue; }
-        if (!item.lib) throw new Error(`“${item.name}” exists only in another ad account. Pick it from the team library instead.`);
-        const label = `Copying ${index + 1}/${d.media.length} · ${item.name}`;
-        d.note = label; renderQueue();
-        const result = await VionyxLibrary.copy({ id: item.lib }, d.account,
-          share => { d.note = `${label} · ${Math.round(share * 100)}%`; renderQueue(); },
-          (seconds, reason, throttled) => { d.note = `${label} · ${VionyxLibrary.waitText(seconds, throttled)}`; renderQueue(); });
-        item.metaId = result.id || result.hash; item.account = d.account; saveQueue();
-        ids.push(item.metaId);
-      }
-      if (d.kind === 'video' && ids.length) await waitVideos(d, ids);
-      const body = { ...d.input, account: d.account };
-      if (d.kind === 'video') { body.videoIds = ids; body.imageHashes = []; }
-      if (d.kind === 'image') { body.imageHashes = ids; body.videoIds = []; }
-      body.creativeNames = d.kind === 'existing' ? [] : d.media.map(item => item.name);
-      for (let attempt = 1; ; attempt++) {
-        d.status = 'creating'; d.note = 'Creating on Meta…'; renderQueue();
-        try {
-          const data = await api('create', {}, { ...body, requestId: crypto.randomUUID() });
-          const ads = data.adCount || data.created.ads?.length || 1;
-          d.status = 'done'; d.created = data.created.campaign; d.note = `${data.created.campaign} · ${ads} ad${ads === 1 ? '' : 's'} · paused`;
-          break;
-        } catch (error) {
-          if (error.status === 409 && /processing|thumbnail/i.test(error.message) && attempt < 20) {
-            d.status = 'waiting'; d.note = 'Meta is still finishing a video, trying again shortly…'; renderQueue();
-            await sleep(30); continue;
-          }
-          throw error;
-        }
-      }
-      say(`Created “${d.input.name}” (paused)`);
-      if (typeof campaignsPanel !== 'undefined') campaignsPanel.stale();
-    } catch (error) {
-      d.status = 'error'; d.note = error.message || 'Could not create the campaign.';
-      if (error.status === 401) connection({ connected: false });
+    const crumbs = get('editing');
+    if (bulk) crumbs.innerHTML = `Editing <b>${multi.length}</b> ${multi[0][0] === 'c' ? 'campaigns' : multi[0][0] === 's' ? 'ad sets' : 'ads'} together`;
+    else if (!c) crumbs.innerHTML = build.campaigns.length ? 'Select a campaign, ad set or ad in the tree.' : 'Add a campaign to start.';
+    else {
+      const parts = [`<span title="${esc(c.account)}">${esc(c.accountName || accountName(c.account))}</span>`, `<b>${esc(c.data.name || 'Untitled campaign')}</b>`];
+      if (s) parts.push(`<b>${esc(s.data.adsetName || 'Ad set ' + (c.adsets.indexOf(s) + 1))}</b>`);
+      if (lvl === 'ad') parts.push(`<b>${esc(adLabel(s, sel.a))}</b>`);
+      crumbs.innerHTML = `<small>Editing ${lvl === 'ad' ? 'ad' : lvl === 'adset' ? 'ad set' : 'campaign'}</small> · ` + parts.join(' › ');
     }
-    saveQueue(); renderQueue();
+    if (bulk) setupBulk();
+    if (lvl === 'ad' && !bulk) showAd();
+    renderIssues();
   }
-  // Up to three drafts run at once; copies into one ad account are throttled by VionyxLibrary.
-  let runners = 0;
-  const runList = [];
-  function runDrafts(list) {
-    for (const d of list) if (['draft', 'error'].includes(d.status) && !runList.includes(d)) { d.status = 'draft'; d.note = 'In line…'; runList.push(d); }
-    renderQueue();
-    while (runners < 3 && runList.length) (async () => { runners++; while (runList.length) await runDraft(runList.shift()); runners--; })();
+  function renderIssues() {
+    const list = get('issues'), c = selC(), found = c ? issues[c.id] || [] : [];
+    list.hidden = !found.length || multi.length > 1;
+    list.innerHTML = found.map(item => `<li>${esc(item)}</li>`).join('');
   }
-  const accountOptions = selected => accounts.filter(item => !accountOff(item) || item.id === selected)
-    .map(item => `<option value="${esc(item.id)}"${item.id === selected ? ' selected' : ''}>${esc(item.name || item.id)}</option>`).join('');
-  function renderQueue() {
-    const card = get('queue-card');
-    card.hidden = !queue.length;
-    if (!queue.length) return;
-    const busyCount = queue.filter(d => ['waiting', 'creating'].includes(d.status)).length, open = queue.filter(d => ['draft', 'error'].includes(d.status) && !runList.includes(d)).length;
-    get('queue-count').textContent = queue.length;
-    get('queue-run').textContent = open ? `Create all (${open})` : busyCount ? `Running ${busyCount}…` : 'Create all';
-    get('queue-run').disabled = !open;
-    get('queue-clear').disabled = !queue.some(d => d.status === 'done');
-    const focusKey = document.activeElement?.closest?.('#meta-queue-body') ? document.activeElement.dataset.q + ':' + document.activeElement.closest('tr')?.dataset.id : '';
-    if (focusKey) { // do not re-render the row being typed in; refresh status cells only
-      for (const d of queue) {
-        const row = get('queue-body').querySelector(`tr[data-id="${d.id}"]`);
-        if (row) row.querySelector('.mq-status').innerHTML = statusCell(d);
+  function selectKey(key, focusLevel = '') {
+    commit();
+    const parsed = parseKey(key);
+    if (!findC(parsed.c)) return;
+    const sameCampaign = sel?.c === parsed.c;
+    const sameAdset = sameCampaign && (sel?.s || null) === (parsed.s || null);
+    sel = parsed;
+    multi = [];
+    anchor = key;
+    saveBuild();
+    // Moving between an ad set and its ads does not reload the form.
+    if (sameAdset && (level() === 'ad' || (parsed.a == null && parsed.s))) { renderTree(); showLevel(level()); }
+    else loadNode().then(() => scrollToLevel(focusLevel));
+    if (sameAdset) scrollToLevel(focusLevel);
+  }
+  function scrollToLevel(where) {
+    if (!where) return;
+    const target = where === 'creative' ? form.querySelector('fieldset[data-part="creative"]') : get('builder-card');
+    target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  const parseKey = key => { const [type, c, s, a] = key.split(':'); return { c, s: type === 'c' ? null : s, a: type === 'a' ? Number(a) : null }; };
+  const keyOf = (c, s, a) => s == null ? 'c:' + c : a == null ? `s:${c}:${s}` : `a:${c}:${s}:${a}`;
+  const selKey = () => sel ? keyOf(sel.c, sel.s, sel.a) : '';
+  const adLabel = (s, index) => { const item = s?.media[index]; return item ? item.adName || s.data.adName || item.name || 'Ad ' + (index + 1) : 'Existing creative'; };
+  // --- tree ---------------------------------------------------------------------------------------------------
+  function visibleKeys() {
+    const keys = [];
+    for (const c of build.campaigns) {
+      keys.push(keyOf(c.id));
+      if (c.folded) continue;
+      for (const s of c.adsets) {
+        keys.push(keyOf(c.id, s.id));
+        s.media.forEach((_, index) => keys.push(keyOf(c.id, s.id, index)));
       }
-      return;
     }
-    get('queue-body').innerHTML = queue.map((d, index) => {
-      const locked = !['draft', 'error'].includes(d.status) || runList.includes(d);
-      const movable = d.kind !== 'existing' && d.media.every(item => item.lib);
-      const media = d.kind === 'existing' ? '1 existing creative' : `${d.media.length} ${d.kind === 'video' ? 'video' : 'image'}${d.media.length === 1 ? '' : 's'}`;
-      return `<tr data-id="${d.id}"><td>${index + 1}</td>`
-        + `<td><input class="mq-name" data-q="name" value="${esc(d.input.name)}" ${locked ? 'disabled' : ''} aria-label="Campaign name"></td>`
-        + `<td><select class="mq-acc" data-q="account" ${locked || !movable ? 'disabled' : ''} title="${movable ? '' : 'Media picked from this ad account (not the library) cannot move to another account'}" aria-label="Ad account">${accountOptions(d.account)}</select></td>`
-        + `<td><span class="mq-budget-box"><input class="mq-budget" data-q="budget" inputmode="decimal" value="${esc(String(Number(d.input.budget) / 10 ** draftDecimals(d)))}" ${locked ? 'disabled' : ''} aria-label="Budget"><small>${esc(d.currency)}</small></span></td>`
-        + `<td><input class="mq-geo" data-q="countries" value="${esc(d.input.countries.join(', '))}" placeholder="Worldwide" ${locked ? 'disabled' : ''} aria-label="Countries"></td>`
-        + `<td class="mq-media" title="${esc(d.media.map(item => item.name).join('\n'))}">${esc(media)}</td>`
-        + `<td class="mq-status">${statusCell(d)}</td>`
-        + `<td><div class="mq-actions"><button type="button" data-qa="run" ${locked || d.status === 'done' ? 'disabled' : ''} title="Create this one now">▶</button><button type="button" data-qa="dup" title="Duplicate this campaign">⧉</button><button type="button" data-qa="edit" ${locked ? 'disabled' : ''} title="Open in the form to change everything">✎</button><button type="button" data-qa="remove" ${['waiting', 'creating'].includes(d.status) || runList.includes(d) ? 'disabled' : ''} title="Remove from the queue">×</button></div></td></tr>`;
+    return keys;
+  }
+  function renderTree() {
+    const tree = get('tree'), count = build.campaigns.length;
+    const adsets = build.campaigns.reduce((sum, c) => sum + c.adsets.length, 0);
+    const ads = build.campaigns.reduce((sum, c) => sum + c.adsets.reduce((n, s) => n + (s.data.media === 'existing' ? 1 : s.media.length), 0), 0);
+    get('build-count').textContent = count ? `Building ${count} campaign${count === 1 ? '' : 's'} · ${adsets} ad set${adsets === 1 ? '' : 's'} · ${ads} ad${ads === 1 ? '' : 's'}` : 'No campaigns yet';
+    get('build-submit').textContent = count ? `Create ${count} campaign${count === 1 ? '' : 's'}` : 'Create campaigns';
+    for (const id of ['build-submit', 'build-check', 'template-save', 'copy-accounts', 'clear-tree']) get(id).disabled = busy || submitting || !count;
+    syncStudioButtons();
+    if (!count) { tree.innerHTML = '<div class="mb-empty">No campaigns yet. Add one with ＋ Campaign, or use Duplicate on the Campaigns screen.</div>'; return; }
+    const current = selKey(), picked = new Set(multi);
+    const node = (key, cls, inner, acts, extra = '') => `<div class="mb-node ${cls}${picked.has(key) ? ' mb-multi' : ''}" role="treeitem" data-key="${key}" aria-selected="${key === current && !multi.length}" ${extra}>${inner}<span class="mb-acts">${acts}</span></div>`;
+    const btn = (act, label, title) => `<button type="button" data-act="${act}" title="${title}" aria-label="${title}">${label}</button>`;
+    tree.innerHTML = build.campaigns.map(c => {
+      const mark = issues[c.id]?.length ? `<span class="mb-warn" title="${esc(issues[c.id].join('\n'))}">⚠</span>` : checked.has(c.id) ? '<span class="mb-ok" title="Checked with Meta">✓</span>' : '';
+      let html = node(keyOf(c.id), 'mb-c',
+        `<button type="button" class="mb-toggle" data-act="fold" aria-label="${c.folded ? 'Expand' : 'Collapse'}">${c.folded ? '▸' : '▾'}</button><span class="mb-ico">⚑</span><span class="mb-label" title="${esc(c.data.name)}">${esc(c.data.name || 'Untitled campaign')}</span>${mark}<small>${esc(c.accountName || c.account)}</small>`,
+        btn('add', '＋', 'Add an ad set') + btn('dup', '⧉', 'Duplicate campaign') + btn('del', '×', 'Remove campaign'), `aria-expanded="${!c.folded}"`);
+      if (c.folded) return html;
+      for (const s of c.adsets) {
+        const n = s.data.media === 'existing' ? 1 : s.media.length;
+        html += node(keyOf(c.id, s.id), 'mb-s', `<span class="mb-ico">▤</span><span class="mb-label" title="${esc(s.data.adsetName)}">${esc(s.data.adsetName || c.data.name || 'Ad set')}</span><small>${esc(geoTag(s.data))} · ${n} ad${n === 1 ? '' : 's'}</small>`,
+          btn('dup', '⧉', 'Duplicate ad set with its media') + btn('del', '×', 'Remove ad set'));
+        s.media.forEach((item, index) => {
+          html += node(keyOf(c.id, s.id, index), 'mb-a', `<span class="mb-thumb" style="${item.thumb ? `background-image:url('${esc(item.thumb)}')` : ''}"></span><span class="mb-label" title="${esc(item.name)}">${esc(adLabel(s, index))}</span>${item.lib ? '' : '<small title="Already in this ad account">acc</small>'}`,
+            btn('del', '×', 'Remove this ad'));
+        });
+      }
+      return html;
     }).join('');
   }
-  const STATE_TEXT = { draft: 'Draft', waiting: 'Waiting', creating: 'Creating', done: 'Created', error: 'Failed' };
-  const statusCell = d => `<span class="mq-state" data-s="${d.status}">${runList.includes(d) ? 'In line' : STATE_TEXT[d.status]}</span>${d.note && !(runList.includes(d) && d.note === 'In line…') ? `<span class="mq-note">${esc(d.note)}</span>` : ''}`;
-  get('queue-body').addEventListener('change', event => {
-    const control = event.target.closest('[data-q]'), d = queue.find(item => item.id === control?.closest('tr')?.dataset.id);
-    if (!d || !['draft', 'error'].includes(d.status)) return;
-    const key = control.dataset.q, value = control.value;
-    try {
-      if (key === 'name') { if (!value.trim()) throw new Error('A campaign needs a name.'); d.input.name = value.trim(); }
-      if (key === 'countries') {
-        const list = countries(value);
-        if (list.length > 70 || list.some(code => !/^[A-Z]{2}$/.test(code))) throw new Error('Use two-letter country codes such as VN, US, or GB.');
-        d.input.countries = list;
-      }
-      if (key === 'budget') {
-        const parts = /^(\d+)(?:[.,](\d+))?$/.exec(value.trim()), places = draftDecimals(d);
-        if (!parts || (parts[2]?.length || 0) > places) throw new Error('Enter a valid budget in ' + d.currency + '.');
-        const amount = Number(parts[1] + (parts[2] || '').padEnd(places, '0'));
-        if (!amount) throw new Error('Enter a positive budget.');
-        d.input.budget = String(amount);
-      }
-      if (key === 'account') {
-        const account = accounts.find(item => item.id === value);
-        if (!account) return;
-        if (account.currency !== d.currency) {
-          const amount = Number(d.input.budget) / 10 ** draftDecimals(d);
-          d.currency = account.currency;
-          d.input.budget = String(Math.max(1, Math.round(amount * 10 ** draftDecimals(d))));
-          say(`Currency is now ${account.currency}: check the budget.`);
-        }
-        d.account = account.id; d.accountName = account.name;
-        d.input.thumbnailHash = ''; // an image hash belongs to one ad account
-      }
-      if (d.status === 'error') { d.status = 'draft'; d.note = ''; }
-      saveQueue();
-    } catch (error) { say(error.message); }
-    control.blur();
-    renderQueue();
+  get('tree').addEventListener('click', event => {
+    const nodeEl = event.target.closest('.mb-node');
+    if (!nodeEl || busy || submitting) return;
+    const key = nodeEl.dataset.key, act = event.target.closest('[data-act]')?.dataset.act;
+    if (act) return treeAction(act, key);
+    if (event.ctrlKey || event.metaKey) return toggleMulti(key);
+    if (event.shiftKey && anchor) return rangeMulti(key);
+    selectKey(key);
   });
-  get('queue-body').addEventListener('click', async event => {
-    const button = event.target.closest('[data-qa]'), d = queue.find(item => item.id === button?.closest('tr')?.dataset.id);
-    if (!d) return;
-    const action = button.dataset.qa;
-    if (action === 'run') return runDrafts([d]);
-    if (action === 'dup') {
-      const copy = JSON.parse(JSON.stringify(d));
-      Object.assign(copy, { id: crypto.randomUUID(), status: 'draft', note: '', created: '' });
-      copy.input.name = d.input.name + ' copy';
-      queue.splice(queue.indexOf(d) + 1, 0, copy);
-      saveQueue(); renderQueue();
-      get('queue-body').querySelector(`tr[data-id="${copy.id}"] [data-q="name"]`)?.select();
-      return;
-    }
-    if (action === 'remove') { queue = queue.filter(item => item !== d); saveQueue(); return renderQueue(); }
-    if (action === 'edit') return loadDraft(d);
-  });
-  get('queue-run').onclick = () => runDrafts(queue);
-  get('queue-clear').onclick = () => { queue = queue.filter(d => d.status !== 'done'); saveQueue(); renderQueue(); };
-  // Puts a draft back into the form (same account, every field and its media) and takes it out of the queue.
-  async function loadDraft(d) {
-    if (!accounts.some(item => item.id === d.account)) return say('This ad account is not available with the current Meta token.');
-    if (get('account').value !== d.account) { get('account').value = d.account; renderAccounts(); await setupAccount(); }
-    form.reset();
-    restoreForm(d.form);
-    field('name').value = d.input.name;
-    field('countries').value = d.input.countries.join(', ');
-    field('budget').value = String(Number(d.input.budget) / 10 ** decimals());
-    conditionalFields();
-    get('locale-summary').textContent = localeSummary();
-    await loadAssets();
-    if (d.kind !== 'existing') {
-      for (const option of mediaSelect().options) option.selected = false;
-      libPicked.clear();
-      for (const item of d.media) {
-        if (item.metaId && item.account === d.account) selectMeta(mediaKind(), item.metaId, item.name);
-        else { const row = libRows().find(entry => entry.id === item.lib); if (row && !libPicked.has(libKey(row.id))) toggleLibrary(row); }
-      }
-      if (mediaKind() === 'video') pollVideos(true);
-      renderMedia();
-    }
-    queue = queue.filter(item => item !== d); saveQueue(); renderQueue();
-    get('created').hidden = true;
-    reached = stages.length - 1;
-    showStudio(true, true);
-    showStage(0);
-    message(`Loaded “${d.input.name}” from the queue. Add it back or create it when done.`, false, 'create-result');
+  const sameType = (a, b) => a && b && a[0] === b[0];
+  function toggleMulti(key) {
+    commit();
+    if (!multi.length && sel && sameType(selKey(), key)) multi = [selKey()];
+    if (multi.length && !sameType(multi[0], key)) multi = [];
+    multi = multi.includes(key) ? multi.filter(item => item !== key) : [...multi, key];
+    anchor = key;
+    afterMulti();
   }
-  get('stage-queue').onclick = () => {
-    if (!current()) return message('Select a Meta ad account first.', true, 'create-result');
-    const draft = buildDraft();
-    if (!draft) return;
-    addDraft(draft);
-    message(`Added “${draft.input.name}” to the queue (${queue.length}). The form keeps every field: change what differs and add the next one.`, false, 'create-result');
-    get('queue-card').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  function rangeMulti(key) {
+    commit();
+    if (!sameType(anchor, key)) return selectKey(key);
+    const keys = visibleKeys().filter(item => sameType(item, key));
+    const [from, to] = [keys.indexOf(anchor), keys.indexOf(key)].sort((a, b) => a - b);
+    if (from < 0) return selectKey(key);
+    multi = keys.slice(from, to + 1);
+    afterMulti();
+  }
+  function afterMulti() {
+    if (multi.length === 1) { const only = multi[0]; multi = []; return selectKey(only); }
+    renderTree();
+    showLevel(level());
+  }
+  async function treeAction(act, key) {
+    commit();
+    const { c: cid, s: sid, a } = parseKey(key);
+    const c = findC(cid), s = findS(c, sid);
+    if (!c) return;
+    if (act === 'fold') { c.folded = !c.folded; saveBuild(); return renderTree(); }
+    if (key.startsWith('c:')) {
+      if (act === 'add') {
+        const last = c.adsets.at(-1);
+        const set = { id: uid(), auto: last?.auto ?? true, data: clone(last?.data || pick(defaults, [...ADSET_KEYS, ...BUDGET_KEYS])), media: [] };
+        c.adsets.push(set);
+        rename(c);
+        saveBuild();
+        return selectKey(keyOf(c.id, set.id));
+      }
+      if (act === 'dup') {
+        const copy = { ...clone(c), id: uid(), folded: false };
+        copy.adsets = copy.adsets.map(set => ({ ...set, id: uid() }));
+        if (!copy.auto) copy.data.name = c.data.name + ' copy';
+        build.campaigns.splice(build.campaigns.indexOf(c) + 1, 0, copy);
+        rename(copy);
+        saveBuild();
+        return selectKey(keyOf(copy.id));
+      }
+      if (act === 'del') {
+        if (!await confirmDialog({ title: 'Remove this campaign from the builder?', rows: [['Campaign', `<b>${esc(c.data.name || 'Untitled')}</b>`], ['Ad sets', c.adsets.length]], intro: 'Nothing on Meta changes. Only the draft is removed.', confirmText: 'Remove', tone: 'danger' })) return;
+        return removeCampaigns([c]);
+      }
+    }
+    if (key.startsWith('s:') && s) {
+      if (act === 'dup') {
+        const copy = { ...clone(s), id: uid() };
+        c.adsets.splice(c.adsets.indexOf(s) + 1, 0, copy);
+        rename(c);
+        saveBuild();
+        return selectKey(keyOf(c.id, copy.id));
+      }
+      if (act === 'del') return removeAdsets([[c, s]]);
+    }
+    if (key.startsWith('a:') && s && act === 'del') return removeAds([[c, s, a]]);
+  }
+  function removeCampaigns(list) {
+    build.campaigns = build.campaigns.filter(c => !list.includes(c));
+    for (const c of list) { delete issues[c.id]; checked.delete(c.id); }
+    multi = [];
+    sel = build.campaigns.length ? { c: build.campaigns[0].id, s: null, a: null } : null;
+    saveBuild();
+    loadNode();
+  }
+  function removeAdsets(pairs) {
+    const blocked = pairs.filter(([c]) => c.adsets.filter(s => !pairs.some(([, other]) => other === s)).length < 1);
+    if (blocked.length) return say('A campaign needs at least one ad set. Remove the campaign instead.');
+    for (const [c, s] of pairs) { c.adsets = c.adsets.filter(item => item !== s); rename(c); }
+    multi = [];
+    const c = pairs[0][0];
+    sel = { c: c.id, s: c.adsets[0].id, a: null };
+    saveBuild();
+    loadNode();
+  }
+  function removeAds(list) {
+    // Highest index first, so the other indexes stay valid.
+    for (const [c, s, index] of list.sort((x, y) => y[2] - x[2])) { s.media.splice(index, 1); rename(c); }
+    const [c, s] = list[0];
+    multi = [];
+    sel = { c: c.id, s: s.id, a: null };
+    saveBuild();
+    loadNode();
+  }
+  // Moves a campaign to another ad account: files only in the old account are dropped (library files follow),
+  // and account-bound choices (thumbnail image, reused creative) are cleared.
+  function retarget(c, account) {
+    let dropped = 0;
+    c.account = account.id;
+    c.accountName = account.name || account.id;
+    c.currency = account.currency || c.currency;
+    for (const s of c.adsets) {
+      const keep = s.media.filter(item => item.lib || item.account === account.id);
+      dropped += s.media.length - keep.length;
+      s.media = keep;
+      s.data.thumbnailHash = '';
+      if (s.data.media === 'existing') s.data.creativeId = '';
+    }
+    rename(c);
+    return dropped;
+  }
+  function moveCampaign(c, id) {
+    commit();
+    const account = accounts.find(item => item.id === id);
+    if (!account) return;
+    const before = c.currency, dropped = retarget(c, account);
+    delete issues[c.id];
+    checked.delete(c.id);
+    saveBuild();
+    loadNode();
+    say(`Moved “${c.data.name}” to ${account.name || id}.` + (dropped ? ` ${dropped} file${dropped === 1 ? '' : 's'} only in the old account ${dropped === 1 ? 'was' : 'were'} removed.` : '') + (before !== c.currency ? ` Budget is now in ${c.currency}: check it.` : ''));
+  }
+  function addCampaign() {
+    commit();
+    const c = blankCampaign();
+    build.campaigns.push(c);
+    rename(c);
+    sel = { c: c.id, s: null, a: null };
+    multi = [];
+    saveBuild();
+    loadNode().then(() => field('appId').value ? field('name').focus() : get('app-pick').focus());
+  }
+  get('add-campaign').onclick = () => { if (!current()) return message('Select a Meta ad account first.', true, 'create-result'); addCampaign(); };
+  get('node-add-adset').onclick = () => selC() && treeAction('add', keyOf(selC().id));
+  get('node-dup').onclick = () => sel && treeAction('dup', level() === 'campaign' ? keyOf(sel.c) : keyOf(sel.c, sel.s));
+  get('node-delete').onclick = () => sel && treeAction('del', level() === 'campaign' ? keyOf(sel.c) : keyOf(sel.c, sel.s));
+  get('level-tabs').onclick = event => {
+    const go = event.target.closest('button')?.dataset.go, c = selC();
+    if (!go || !c) return;
+    const s = selS() || c.adsets[0];
+    selectKey(go === 'campaign' ? keyOf(c.id) : keyOf(c.id, s.id), go);
   };
-  form.onsubmit = async event => {
-    event.preventDefault();
-    if (!current()) return message('Select a Meta ad account first.', true, 'create-result');
-    if (stage !== stages.length - 1) return nextStage();
-    const draft = buildDraft();
-    if (!draft) return;
-    const account = current(), pending = draft.media.filter(item => !item.metaId).length;
-    const ads = draft.kind === 'existing' ? 'existing creative' : `${draft.media.length} ad${draft.media.length === 1 ? '' : 's'}`;
-    const ok = await confirmDialog({ title: 'Create this campaign?', rows: [['Campaign', `<b>${esc(draft.input.name)}</b>`], ['Ad account', `${esc(account.name)} <small>${esc(account.id)}</small>`],
-      ['Budget', `${esc(form.elements.budget.value)} ${esc(currency())}`], ['Countries', esc(draft.input.countries.join(', ') || 'All')], ['Ads', esc(ads)]],
-      intro: 'It is created <b>paused</b>: nothing spends until you turn it on in Campaigns.'
-        + (pending || draft.kind === 'video' ? ' If videos are still copying or processing on Meta, it waits in the queue and is created as soon as they are ready.' : ''),
-      confirmText: 'Create campaign', tone: 'primary' });
+  get('clear-tree').onclick = async () => {
+    if (!await confirmDialog({ title: 'Clear the builder?', intro: `Removes all ${build.campaigns.length} draft campaign(s) from this browser. Nothing on Meta changes.`, confirmText: 'Clear all', tone: 'danger' })) return;
+    removeCampaigns([...build.campaigns]);
+  };
+  // --- auto names ---------------------------------------------------------------------------------------------
+  get('auto-name').onchange = () => {
+    const c = selC();
+    if (!c) return;
+    commit();
+    c.auto = get('auto-name').checked;
+    rename(c);
+    field('name').value = c.data.name;
+    saveBuild(); renderTree(); showLevel(level());
+  };
+  get('auto-adset').onchange = () => {
+    const c = selC(), s = selS();
+    if (!s) return;
+    commit();
+    s.auto = get('auto-adset').checked;
+    rename(c);
+    field('adsetName').value = s.data.adsetName;
+    saveBuild(); renderTree(); showLevel(level());
+  };
+  for (const [id, kind, input] of [['name-pattern', 'campaign', 'name'], ['adset-pattern', 'adset', 'adsetName']]) {
+    get(id).onchange = () => {
+      patterns[kind] = get(id).value.trim() || (kind === 'campaign' ? '{app}_{geo}_{goal}_{date}' : '{geo}_{age}_{gender}');
+      localStorage.setItem(PATTERN_KEY, JSON.stringify(patterns));
+      commit();
+      for (const c of build.campaigns) rename(c);
+      const c = selC();
+      if (c) field(input).value = kind === 'campaign' ? c.data.name : selS()?.data.adsetName || '';
+      saveBuild(); renderTree();
+    };
+  }
+  // --- one ad ---------------------------------------------------------------------------------------------------
+  function showAd() {
+    const s = selS(), item = s?.media[sel.a];
+    if (!item) return;
+    get('ad-thumb').style.backgroundImage = item.thumb ? `url('${item.thumb.replace(/'/g, '%27')}')` : '';
+    get('ad-thumb').textContent = item.thumb ? '' : s.data.media === 'image' ? '▧' : '▶';
+    get('ad-file').textContent = item.name || 'Media file';
+    get('ad-source').textContent = item.lib ? 'Team library · copied into the ad account when the campaign is created' : 'Already in this ad account · ' + item.metaId;
+    get('ad-name').value = item.adName || '';
+    get('ad-name').placeholder = s.data.adName ? `Blank = ${s.data.adName}` : `Blank = ${item.name}`;
+  }
+  get('ad-name').oninput = () => {
+    const s = selS(), item = s?.media[sel?.a];
+    if (!item) return;
+    item.adName = get('ad-name').value.trim();
+    saveBuild();
+    renderTree();
+  };
+  get('ad-remove').onclick = () => { const c = selC(), s = selS(); if (s && sel.a != null) removeAds([[c, s, sel.a]]); };
+  get('ad-adset').onclick = () => { const c = selC(); if (c && sel.s) selectKey(keyOf(c.id, sel.s)); };
+  // --- several at once ----------------------------------------------------------------------------------------
+  function bulkTargets() {
+    const type = multi[0]?.[0];
+    const parsed = multi.map(parseKey);
+    if (type === 'c') { const list = parsed.map(item => findC(item.c)).filter(Boolean); return { type, campaigns: list, adsets: list.flatMap(c => c.adsets.map(s => [c, s])) }; }
+    if (type === 's') return { type, campaigns: [], adsets: parsed.map(item => { const c = findC(item.c); return [c, findS(c, item.s)]; }).filter(([c, s]) => c && s) };
+    return { type, campaigns: [], adsets: [], ads: parsed.map(item => { const c = findC(item.c), s = findS(c, item.s); return [c, s, item.a]; }).filter(([, s, a]) => s?.media[a]) };
+  }
+  function setupBulk() {
+    const { type, campaigns, adsets } = bulkTargets();
+    get('bulk-title').textContent = `Edit ${multi.length} ${type === 'c' ? 'campaigns' : type === 's' ? 'ad sets' : 'ads'} together`;
+    const onlyAds = type === 'a';
+    for (const input of get('bulk').querySelectorAll('.meta-grid label')) input.hidden = onlyAds;
+    get('bulk-apply').hidden = onlyAds;
+    get('bulk-dup').hidden = onlyAds;
+    get('bulk-note').textContent = onlyAds ? 'Selected ads can be removed together.' : `Fill only what should change; empty fields keep each item's own value. Applies to ${adsets.length} ad set${adsets.length === 1 ? '' : 's'}${type === 'c' ? ` in ${campaigns.length} campaigns` : ''}.`;
+    const cbo = campaigns.filter(c => c.data.budgetLevel === 'campaign').length, abo = adsets.filter(([c]) => c.data.budgetLevel !== 'campaign').length;
+    get('bulk-budget-note').textContent = [cbo && `${cbo} campaign budget${cbo === 1 ? '' : 's'}`, abo && `${abo} ad set budget${abo === 1 ? '' : 's'}`].filter(Boolean).join(' + ');
+    for (const input of get('bulk').querySelectorAll('input')) input.value = '';
+    get('bulk-gender').value = 'keep';
+  }
+  get('bulk-apply').onclick = () => {
+    const { campaigns, adsets } = bulkTargets();
+    const value = id => get(id).value.trim();
+    try {
+      const budget = value('bulk-budget'), list = value('bulk-countries'), excluded = value('bulk-excluded');
+      if (budget && !/^\d+(?:[.,]\d+)?$/.test(budget)) throw new Error('Enter the budget as a number, e.g. 20.');
+      for (const codes of [list, excluded]) if (codes && countries(codes).some(code => !/^[A-Z]{2}$/.test(code))) throw new Error('Use two-letter country codes such as VN, US, or GB.');
+      const min = value('bulk-agemin'), max = value('bulk-agemax');
+      for (const age of [min, max]) if (age && !(Number(age) >= 18 && Number(age) <= 65)) throw new Error('Ages go from 18 to 65.');
+      const touched = new Set([...campaigns, ...adsets.map(([c]) => c)]);
+      for (const c of campaigns) {
+        if (budget && c.data.budgetLevel === 'campaign') c.data.budget = budget.replace(',', '.');
+        if (value('bulk-suffix') && !c.auto) c.data.name += value('bulk-suffix');
+      }
+      for (const [c, s] of adsets) {
+        if (budget && c.data.budgetLevel !== 'campaign') s.data.budget = budget.replace(',', '.');
+        if (list) s.data.countries = countries(list).join(', ');
+        if (excluded) s.data.excludedCountries = countries(excluded).join(', ');
+        if (min) s.data.ageMin = min;
+        if (max) s.data.ageMax = max;
+        if (get('bulk-gender').value !== 'keep') s.data.gender = get('bulk-gender').value;
+        if (value('bulk-start')) s.data.start = value('bulk-start');
+        if (value('bulk-message')) s.data.message = value('bulk-message');
+        if (value('bulk-suffix') && !campaigns.length && !s.auto) s.data.adsetName = (s.data.adsetName || c.data.name) + value('bulk-suffix');
+      }
+      for (const c of touched) { rename(c); delete issues[c.id]; checked.delete(c.id); }
+      saveBuild();
+      renderTree();
+      setupBulk();
+      say(`Updated ${adsets.length} ad set${adsets.length === 1 ? '' : 's'}${campaigns.length ? ` in ${campaigns.length} campaigns` : ''}.`);
+    } catch (error) { say(error.message); }
+  };
+  get('bulk-dup').onclick = () => {
+    const { type, campaigns, adsets } = bulkTargets();
+    if (type === 'c') for (const c of [...campaigns].reverse()) {
+      const copy = { ...clone(c), id: uid() };
+      copy.adsets = copy.adsets.map(set => ({ ...set, id: uid() }));
+      if (!copy.auto) copy.data.name += ' copy';
+      build.campaigns.splice(build.campaigns.indexOf(c) + 1, 0, copy);
+      rename(copy);
+    }
+    if (type === 's') for (const [c, s] of [...adsets].reverse()) { c.adsets.splice(c.adsets.indexOf(s) + 1, 0, { ...clone(s), id: uid() }); rename(c); }
+    multi = [];
+    saveBuild();
+    renderTree();
+    showLevel(level());
+    say(`Duplicated ${type === 'c' ? campaigns.length + ' campaigns' : adsets.length + ' ad sets'}.`);
+  };
+  get('bulk-delete').onclick = async () => {
+    const { type, campaigns, adsets, ads } = bulkTargets();
+    const what = type === 'c' ? `${campaigns.length} campaigns` : type === 's' ? `${adsets.length} ad sets` : `${ads.length} ads`;
+    if (!await confirmDialog({ title: `Remove ${what} from the builder?`, intro: 'Nothing on Meta changes. Only the drafts are removed.', confirmText: 'Remove', tone: 'danger' })) return;
+    if (type === 'c') removeCampaigns(campaigns);
+    else if (type === 's') removeAdsets(adsets);
+    else removeAds(ads);
+  };
+  get('bulk-cancel').onclick = () => { multi = []; renderTree(); loadNode(); };
+  // --- copy into other ad accounts --------------------------------------------------------------------------------
+  function askDialog({ title, intro = '', body = '', confirmText = 'OK', read }) {
+    return new Promise(resolve => {
+      const d = document.createElement('dialog');
+      d.className = 'vx-dialog';
+      d.innerHTML = `<form method="dialog"><h3>${esc(title)}</h3>${intro ? `<p class="vx-intro">${intro}</p>` : ''}${body}<footer><button class="btn" type="button" data-cancel>Cancel</button><button class="btn vx-tone-primary" value="ok">${esc(confirmText)}</button></footer></form>`;
+      document.body.append(d);
+      let value = null;
+      d.querySelector('[data-cancel]').onclick = () => d.close('cancel');
+      d.querySelector('button[value=ok]').addEventListener('click', () => { value = read(d); });
+      d.addEventListener('close', () => { resolve(d.returnValue === 'ok' ? value : null); d.remove(); });
+      d.addEventListener('click', event => { if (event.target === d) d.close('cancel'); });
+      d.showModal();
+      d.querySelector('input')?.focus();
+    });
+  }
+  get('copy-accounts').onclick = async () => {
+    commit();
+    const sources = multi[0]?.[0] === 'c' ? bulkTargets().campaigns : selC() ? [selC()] : [];
+    if (!sources.length) return say('Select a campaign first.');
+    const own = new Set(sources.map(c => c.account));
+    const options = accounts.filter(item => !accountOff(item) && !(sources.length === 1 && own.has(item.id)));
+    const body = `<label class="mb-dialog-input">Find<input type="search" data-find placeholder="Account name or ID"></label><div class="mb-accounts">${options.map(item => `<label><input type="checkbox" value="${esc(item.id)}"> ${esc(item.name || item.id)}<small>${esc(item.id.slice(4))} · ${esc(item.currency || '')}</small></label>`).join('')}</div>`;
+    const pending = askDialog({ title: `Copy ${sources.length === 1 ? '“' + sources[0].data.name + '”' : sources.length + ' campaigns'} to other ad accounts`, intro: 'One copy per account, with the same settings and library media. Each copy is checked with Meta right after: app, Page and account status.', body, confirmText: 'Copy',
+      read: d => [...d.querySelectorAll('.mb-accounts input:checked')].map(box => box.value) });
+    const d = document.querySelector('dialog.vx-dialog:last-of-type');
+    d.querySelector('[data-find]').oninput = event => { const q = event.target.value.trim().toLowerCase(); for (const label of d.querySelectorAll('.mb-accounts label')) label.hidden = Boolean(q) && !label.textContent.toLowerCase().includes(q); };
+    const chosen = await pending;
+    if (!chosen?.length) return;
+    const made = [];
+    let dropped = 0;
+    for (const c of sources) for (const id of chosen) {
+      if (id === c.account) continue;
+      const copy = { ...clone(c), id: uid(), folded: true };
+      copy.adsets = copy.adsets.map(set => ({ ...set, id: uid() }));
+      dropped += retarget(copy, accounts.find(item => item.id === id));
+      build.campaigns.splice(build.campaigns.indexOf(c) + 1 + made.filter(item => item.source === c).length, 0, copy);
+      made.push(Object.assign(copy, { source: c }));
+    }
+    for (const copy of made) delete copy.source;
+    saveBuild();
+    renderTree();
+    say(`Made ${made.length} cop${made.length === 1 ? 'y' : 'ies'}.` + (dropped ? ` ${dropped} file${dropped === 1 ? '' : 's'} only in the source account could not follow.` : '') + ' Checking them with Meta…');
+    checkCampaigns(made);
+  };
+  // --- check and submit -----------------------------------------------------------------------------------------
+  function amountFor(value, currency) {
+    const places = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits;
+    const parts = /^(\d+)(?:[.,](\d+))?$/.exec(String(value || '').trim());
+    if (!parts || (parts[2]?.length || 0) > places) throw new Error('Enter a valid budget in ' + currency + '.');
+    const amount = Number(parts[1] + (parts[2] || '').padEnd(places, '0'));
+    if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('Enter a positive budget in ' + currency + '.');
+    return String(amount);
+  }
+  function toInput(m, currency) {
+    const input = { ...m };
+    input.budget = amountFor(m.budget, currency);
+    if (m.bidStrategy === 'LOWEST_COST_WITH_BID_CAP') input.bid = amountFor(m.bid, currency); else delete input.bid;
+    if (m.bidStrategy === 'LOWEST_COST_WITH_MIN_ROAS') {
+      input.targetRoas = Number(m.targetRoas);
+      if (!(input.targetRoas >= 0.1 && input.targetRoas <= 100)) throw new Error('Enter a minimum ROAS between 0.1x and 100x.');
+    } else delete input.targetRoas;
+    input.countries = countries(String(m.countries || ''));
+    input.excludedCountries = countries(String(m.excludedCountries || ''));
+    if ([...input.countries, ...input.excludedCountries].some(code => !/^[A-Z]{2}$/.test(code))) throw new Error('Use two-letter country codes such as VN, US, or GB.');
+    input.placements = m.placementMode === 'manual' ? [].concat(m.placements || []) : [];
+    if (m.placementMode === 'manual' && !input.placements.length) throw new Error('Select at least one manual placement.');
+    input.categories = [].concat(m.categories || []);
+    input.locales = [].concat(m.locales || []).map(Number);
+    input.advantageAudience = m.advantageAudience === 'yes';
+    input.ageMin = Number(m.ageMin);
+    input.ageMax = Number(m.ageMax);
+    if (!(input.ageMin >= 18 && input.ageMax <= 65 && input.ageMin <= input.ageMax)) throw new Error('Choose an age range between 18 and 65.');
+    input.start = iso(m.start);
+    input.end = iso(m.end);
+    if (m.budgetType === 'lifetime_budget' && !input.end) throw new Error('Lifetime budget needs an end time.');
+    if (input.end && Date.parse(input.end) <= Math.max(Date.now(), Date.parse(input.start) || 0)) throw new Error('End time must be in the future and after the start.');
+    delete input.placementMode;
+    return input;
+  }
+  function localIssues(c) {
+    const out = [];
+    if (!c.account) out.push('Choose an ad account.');
+    if (!String(c.data.name || '').trim()) out.push('The campaign has no name.');
+    if (!/^\d{5,32}$/.test(String(c.data.appId || ''))) out.push('Choose the app (Meta App ID).');
+    try { const url = new URL(c.data.storeUrl); if (url.origin !== 'https://play.google.com' || !url.searchParams.get('id')) throw new Error(); } catch { out.push('Enter the Google Play link of the app.'); }
+    c.adsets.forEach((s, index) => {
+      const m = merged(c, s), label = c.adsets.length > 1 ? `Ad set ${index + 1}: ` : '';
+      try { toInput(m, c.currency); } catch (error) { out.push(label + error.message); }
+      if (m.media === 'existing') { if (!m.creativeId) out.push(label + 'Choose the creative to reuse.'); return; }
+      if (!s.media.length) out.push(label + `Choose at least one ${m.media === 'image' ? 'image' : 'video'}.`);
+      if (s.media.length > MEDIA_LIMIT) out.push(label + `Up to ${MEDIA_LIMIT} files per ad set.`);
+      if (!m.pageId) out.push(label + 'Choose a Facebook Page.');
+      if (!String(m.message || '').trim()) out.push(label + 'Write the primary text.');
+    });
+    return out;
+  }
+  const payload = c => ({
+    key: c.id, account: c.account, draft: { ...c, folded: false },
+    adsets: c.adsets.map(s => ({ input: toInput(merged(c, s), c.currency), media: s.data.media === 'existing' ? [] : s.media.map(({ lib, metaId, account, name, adName }) => ({ lib, metaId, account, name, adName: adName || '' })) }))
+  });
+  let submitting = false;
+  function setSubmitting(state, label = '') {
+    submitting = state;
+    renderTree();
+    if (state && label) get('build-submit').textContent = label;
+  }
+  async function sendJobs(list, dryRun) {
+    const response = await fetch('/api/meta-jobs/submit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ dryRun, campaigns: list.map(payload) }) });
+    const data = await response.json().catch(() => ({}));
+    if (data.results) for (const result of data.results) {
+      if (result.ok) { delete issues[result.key]; if (dryRun) checked.add(result.key); }
+      else { issues[result.key] = result.issues; checked.delete(result.key); }
+    }
+    if (!response.ok && !data.results) throw new Error(data.error || 'The server did not accept these campaigns.');
+    return { ok: response.ok && data.ok !== false, data };
+  }
+  function markLocal(list) {
+    let bad = 0;
+    for (const c of list) {
+      const found = localIssues(c);
+      if (found.length) { issues[c.id] = found; checked.delete(c.id); bad++; } else delete issues[c.id];
+    }
+    return bad;
+  }
+  async function checkCampaigns(list) {
+    if (!list.length || submitting) return;
+    commit();
+    const bad = markLocal(list);
+    const ready = list.filter(c => !issues[c.id]);
+    setSubmitting(true, 'Checking…');
+    try {
+      if (ready.length) await sendJobs(ready, true);
+      const failed = list.filter(c => issues[c.id]).length;
+      message(failed ? `${failed} of ${list.length} campaign${list.length === 1 ? '' : 's'} need${failed === 1 ? 's' : ''} a fix (marked ⚠ in the tree). Click one to see why.` : `All ${list.length} campaign${list.length === 1 ? '' : 's'} passed the check with Meta (account, app, Page, every field). Nothing was created.`, Boolean(failed), 'create-result');
+    } catch (error) { message(error.message, true, 'create-result'); }
+    finally { setSubmitting(false); showLevel(level()); }
+    return bad;
+  }
+  get('build-check').onclick = () => checkCampaigns(build.campaigns);
+  get('build-submit').onclick = async () => {
+    commit();
+    const list = [...build.campaigns];
+    if (!list.length || submitting) return;
+    if (markLocal(list)) {
+      renderTree(); showLevel(level());
+      return message(`${list.filter(c => issues[c.id]).length} campaign(s) need a fix first (marked ⚠). Click one to see why.`, true, 'create-result');
+    }
+    const adsets = list.reduce((sum, c) => sum + c.adsets.length, 0);
+    const ads = list.reduce((sum, c) => sum + c.adsets.reduce((n, s) => n + (s.data.media === 'existing' ? 1 : s.media.length), 0), 0);
+    const accountsUsed = [...new Set(list.map(c => c.accountName || c.account))];
+    const ok = await confirmDialog({
+      title: `Create ${list.length} campaign${list.length === 1 ? '' : 's'}?`,
+      rows: [['Campaigns', String(list.length)], ['Ad sets', String(adsets)], ['Ads', String(ads)], ['Ad accounts', esc(accountsUsed.slice(0, 4).join(', ') + (accountsUsed.length > 4 ? ` +${accountsUsed.length - 4}` : ''))]],
+      list: { items: list.slice(0, 10).map(c => `<b>${esc(c.data.name)}</b><span>${esc(c.accountName || c.account)} · ${c.adsets.length} ad set${c.adsets.length === 1 ? '' : 's'}</span>`), more: Math.max(0, list.length - 10) },
+      intro: 'The server checks each one with Meta, copies the media, waits until Meta has processed the videos, then creates the campaign <b>paused</b>. You can close this tab.',
+      confirmText: `Create ${list.length}`, tone: 'primary'
+    });
     if (!ok) return;
-    addDraft(draft);
-    runDrafts([draft]);
-    message(`“${draft.input.name}” is in the queue and will be created as soon as its media is ready. The form keeps every field for the next one.`, false, 'create-result');
-    get('queue-card').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    setSubmitting(true, 'Sending…');
+    try {
+      const { ok: accepted, data } = await sendJobs(list, false);
+      if (!accepted) {
+        const failed = (data.results || []).filter(item => !item.ok).length;
+        throw new Error(`${failed} campaign(s) did not pass Meta's checks (marked ⚠). Nothing was created: fix them and create again.`);
+      }
+      const sent = new Set(data.jobs.map(job => job.key));
+      build.campaigns = build.campaigns.filter(c => !sent.has(c.id));
+      for (const id of sent) checked.delete(id);
+      sel = build.campaigns.length ? { c: build.campaigns[0].id, s: null, a: null } : null;
+      multi = [];
+      saveBuild();
+      say(`${sent.size} campaign${sent.size === 1 ? '' : 's'} sent to the server.`);
+      message(`Sent ${sent.size} campaign${sent.size === 1 ? '' : 's'}. Follow them below; each one is created paused as soon as its media is ready.`, false, 'create-result');
+      await loadJobs();
+      get('jobs-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (error) { message(error.message, true, 'create-result'); }
+    finally { setSubmitting(false); loadNode(); }
   };
+  // --- templates ------------------------------------------------------------------------------------------------
+  let templates = [];
+  async function loadTemplates() {
+    try {
+      const response = await fetch('/api/meta-jobs/templates', { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      templates = data.rows;
+    } catch { templates = []; }
+    const pickEl = get('template-pick');
+    pickEl.innerHTML = `<option value="">${templates.length ? `Templates (${templates.length})…` : 'No templates yet'}</option>`
+      + (templates.length ? `<optgroup label="Add a campaign from">${templates.map(item => `<option value="use:${esc(item.id)}">${esc(item.name)}${item.shared ? ' · shared' : ''}${item.mine ? '' : ' · ' + esc(item.owner)}</option>`).join('')}</optgroup>` : '')
+      + (templates.some(item => item.mine) ? `<optgroup label="Delete">${templates.filter(item => item.mine).map(item => `<option value="del:${esc(item.id)}">Delete “${esc(item.name)}”</option>`).join('')}</optgroup>` : '');
+  }
+  get('template-pick').onchange = async () => {
+    const [action, id] = get('template-pick').value.split(':');
+    get('template-pick').value = '';
+    const item = templates.find(entry => entry.id === id);
+    if (!item?.data) return;
+    if (action === 'del') {
+      if (!await confirmDialog({ title: 'Delete this template?', rows: [['Template', `<b>${esc(item.name)}</b>`]], confirmText: 'Delete', tone: 'danger' })) return;
+      const response = await fetch('/api/meta-jobs/templates/delete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) });
+      if (!response.ok) say((await response.json().catch(() => ({}))).error || 'Could not delete the template.');
+      return loadTemplates();
+    }
+    if (!current()) return message('Select a Meta ad account first.', true, 'create-result');
+    commit();
+    const c = blankCampaign();
+    Object.assign(c.data, item.data.campaign || {});
+    c.auto = item.data.auto ?? c.auto;
+    c.appName = item.data.appName || '';
+    c.adsets = (item.data.adsets?.length ? item.data.adsets : [{}]).map(set => ({ id: uid(), auto: set.auto ?? true, data: { ...pick(defaults, [...ADSET_KEYS, ...BUDGET_KEYS]), ...(set.data || {}), thumbnailHash: '', creativeId: '' }, media: [] }));
+    build.campaigns.push(c);
+    rename(c);
+    sel = { c: c.id, s: c.adsets[0].id, a: null };
+    multi = [];
+    saveBuild();
+    await loadNode();
+    message(`Added a campaign from template “${item.name}”. Pick the media for each ad set.`, false, 'create-result');
+  };
+  get('template-save').onclick = async () => {
+    commit();
+    const c = selC();
+    if (!c) return say('Select a campaign first.');
+    const body = `<label class="mb-dialog-input">Template name<input data-name maxlength="120" value="${esc(c.data.name)}"></label><label class="mb-dialog-check"><input type="checkbox" data-shared> Share with the whole team</label>`;
+    const answer = await askDialog({ title: 'Save as template', intro: `Saves the campaign and its ${c.adsets.length} ad set${c.adsets.length === 1 ? '' : 's'}: settings, audience, text and Page. Media are not saved. A template with the same name is replaced.`, body, confirmText: 'Save template',
+      read: d => ({ name: d.querySelector('[data-name]').value.trim(), shared: d.querySelector('[data-shared]').checked }) });
+    if (!answer?.name) return;
+    const data = { campaign: c.data, auto: c.auto, appName: c.appName, adsets: c.adsets.map(s => ({ auto: s.auto, data: s.data })) };
+    const response = await fetch('/api/meta-jobs/templates/save', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...answer, data }) });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) return say(result.error || 'Could not save the template.');
+    say(result.replaced ? `Template “${answer.name}” updated.` : `Template “${answer.name}” saved.`);
+    loadTemplates();
+  };
+  // --- jobs: what the server is creating --------------------------------------------------------------------------
+  let jobs = [], jobsTimer = 0, ticking = false, jobScope = 'mine';
+  const openLogs = new Set();
+  const JOB_STATE = { queued: 'In line', waiting: 'Waiting', running: 'Working', done: 'Created', failed: 'Failed', canceled: 'Canceled' };
+  const when = at => new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  async function loadJobs() {
+    clearTimeout(jobsTimer);
+    if (typeof sessionUser !== 'undefined' && !sessionUser) return;
+    try {
+      const response = await fetch('/api/meta-jobs/list?scope=' + jobScope, { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not load the jobs.');
+      jobs = data.rows;
+      get('jobs-scope').hidden = !data.admin;
+      renderJobs();
+      if (data.active) { tickLoop(); jobsTimer = setTimeout(loadJobs, 4000); }
+    } catch (error) {
+      get('jobs-note').textContent = error.message;
+      jobsTimer = setTimeout(loadJobs, 20000);
+    }
+  }
+  // While jobs are open this tab moves them along too; the one-minute server tick works when no tab is open.
+  async function tickLoop() {
+    if (ticking) return;
+    ticking = true;
+    try {
+      for (let round = 0; round < 400 && jobs.some(job => ACTIVE_JOB.includes(job.state)); round++) {
+        await fetch('/api/jobs/tick', { method: 'POST' }).catch(() => {});
+        await sleep(3);
+      }
+    } finally { ticking = false; }
+  }
+  function renderJobs() {
+    get('jobs-card').hidden = !jobs.length;
+    get('jobs-count').textContent = jobs.length;
+    get('jobs-body').innerHTML = jobs.map(job => {
+      const ads = job.adsets.reduce((sum, set) => sum + set.ads, 0);
+      const link = job.campaign ? 'https://www.facebook.com/adsmanager/manage/campaigns?' + new URLSearchParams({ act: job.account.slice(4), selected_campaign_ids: job.campaign }) : '';
+      const actions = [
+        `<button type="button" data-ja="log" aria-expanded="${openLogs.has(job.id)}">Log</button>`,
+        ['failed', 'canceled'].includes(job.state) ? '<button type="button" data-ja="retry" title="Continue from the step that stopped">Retry</button>' : '',
+        ['queued', 'waiting'].includes(job.state) ? '<button type="button" data-ja="cancel">Cancel</button>' : '',
+        link ? `<a class="btn" href="${esc(link)}" target="_blank" rel="noopener noreferrer" title="Open in Ads Manager">↗</a>` : '',
+        '<button type="button" data-ja="copy" title="Put an editable copy in the builder">Edit a copy</button>',
+        ACTIVE_JOB.includes(job.state) ? '' : '<button type="button" data-ja="remove" title="Remove from this list">×</button>'
+      ].join('');
+      return `<tr data-job="${esc(job.id)}"><td class="mj-name">${esc(job.name)}<small>${job.campaign ? 'Campaign ' + esc(job.campaign) : ''}${jobScope === 'all' ? ' · ' + esc(job.created_by) : ''}</small></td>`
+        + `<td>${esc(job.account_name || job.account)}<span class="mj-sub">${esc(job.account)}</span></td>`
+        + `<td>${ads}<span class="mj-sub">${job.adsets.length} ad set${job.adsets.length === 1 ? '' : 's'}${job.media ? ` · media ${job.media.done}/${job.media.total}` : ''}</span></td>`
+        + `<td><span class="mq-state" data-s="${esc(job.state)}">${JOB_STATE[job.state] || esc(job.state)}</span><span class="mq-note">${esc(job.note)}</span></td>`
+        + `<td>${when(job.created_at)}</td><td><div class="mq-actions">${actions}</div></td></tr>`
+        + (openLogs.has(job.id) ? `<tr class="mj-log" data-log="${esc(job.id)}"><td colspan="6"><ol><li>Loading…</li></ol></td></tr>` : '');
+    }).join('');
+    for (const id of openLogs) fillLog(id);
+  }
+  async function fillLog(id) {
+    try {
+      const response = await fetch('/api/meta-jobs/item?id=' + encodeURIComponent(id), { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      const row = get('jobs-body').querySelector(`tr[data-log="${CSS.escape(id)}"] ol`);
+      if (row) row.innerHTML = data.job.log.length ? data.job.log.map(entry => `<li data-ok="${entry.ok}"><time>${new Date(entry.at).toLocaleTimeString()}</time>${esc(entry.message)}</li>`).join('') : '<li>Waiting for the server to start.</li>';
+      return data.job;
+    } catch (error) { say(error.message || 'Could not load the log.'); }
+  }
+  get('jobs-body').addEventListener('click', async event => {
+    const button = event.target.closest('[data-ja]'), id = button?.closest('tr')?.dataset.job;
+    if (!id) return;
+    const action = button.dataset.ja, job = jobs.find(item => item.id === id);
+    if (action === 'log') { if (openLogs.has(id)) openLogs.delete(id); else openLogs.add(id); return renderJobs(); }
+    if (action === 'copy') {
+      const response = await fetch('/api/meta-jobs/item?id=' + encodeURIComponent(id), { cache: 'no-store' });
+      const data = await response.json().catch(() => ({}));
+      const draft = data.job?.spec?.draft;
+      if (!draft) return say(data.error || 'This job has no editable copy.');
+      commit();
+      const c = { ...clone(draft), id: uid(), folded: false };
+      c.adsets = c.adsets.map(set => ({ ...set, id: uid() }));
+      if (!c.auto) c.data.name = c.data.name + ' copy';
+      build.campaigns.push(c);
+      rename(c);
+      sel = { c: c.id, s: null, a: null };
+      multi = [];
+      saveBuild();
+      showStudio(true);
+      await loadNode();
+      get('builder-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return say(`Copied “${job?.name || draft.data.name}” into the builder.`);
+    }
+    if (action === 'cancel' && !await confirmDialog({ title: 'Cancel this job?', rows: [['Campaign', `<b>${esc(job?.name || '')}</b>`]], intro: 'Nothing more is created for it. What Meta already has stays (check Ads Manager).', confirmText: 'Cancel job', tone: 'danger' })) return;
+    const response = await fetch('/api/meta-jobs/' + action, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) say(data.error || 'Could not update the job.');
+    if (action === 'remove') openLogs.delete(id);
+    loadJobs();
+  });
+  get('jobs-refresh').onclick = () => loadJobs();
+  get('jobs-scope').onchange = () => { jobScope = get('jobs-scope').value; loadJobs(); };
+  // The first open after sign-in: this user's drafts, older queue drafts moved into the tree, jobs and templates.
+  function builderReady() {
+    if (buildFor !== buildKey()) {
+      buildFor = buildKey();
+      build = { campaigns: [] };
+      sel = null;
+      try {
+        const saved = JSON.parse(localStorage.getItem(buildKey()) || 'null');
+        if (Array.isArray(saved?.campaigns)) { build.campaigns = saved.campaigns; sel = saved.sel && findC(saved.sel.c) ? saved.sel : null; }
+      } catch {}
+      try {
+        const old = JSON.parse(localStorage.getItem('vionyx_campaign_queue_v1') || '[]').filter(d => ['draft', 'error'].includes(d.status) && d.form && d.input);
+        for (const d of old) {
+          const places = new Intl.NumberFormat('en', { style: 'currency', currency: d.currency || 'USD' }).resolvedOptions().maximumFractionDigits;
+          const state = { ...defaults, ...d.form, name: d.input.name, countries: (d.input.countries || []).join(', '), budget: String(Number(d.input.budget) / 10 ** places) };
+          build.campaigns.push({ id: uid(), account: d.account, accountName: d.accountName, currency: d.currency, auto: false, appName: '',
+            data: pick(state, [...CAMPAIGN_KEYS, ...BUDGET_KEYS]),
+            adsets: [{ id: uid(), auto: false, data: pick(state, [...ADSET_KEYS, ...BUDGET_KEYS]), media: (d.media || []).map(item => ({ lib: item.lib || '', metaId: item.lib ? '' : item.metaId, account: item.account || d.account, name: item.name })) }] });
+        }
+        localStorage.removeItem('vionyx_campaign_queue_v1');
+        if (old.length) saveBuild();
+      } catch {}
+      for (const c of build.campaigns) rename(c);
+    }
+    renderTree();
+    loadJobs();
+    loadTemplates();
+    if (!get('builder-card').hidden) loadNode();
+  }
   edit.onsubmit = event => {
     event.preventDefault();
     if (busy || !editing || current()?.id !== editing.account) return;
@@ -1378,6 +1884,9 @@ const metaPanel = (() => {
         label.append(box, document.createTextNode(item.name));
         return label;
       }));
+      localesReady = true;
+      const s = selS() || selC()?.adsets[0];
+      if (s && !loadingNode) setLocales(s.data.locales);
     } catch (error) {
       localesLoaded = false;
       get('locale-list').replaceChildren(Object.assign(document.createElement('span'), { className: 'meta-note', textContent: 'Could not load languages: ' + error.message }));
@@ -1396,12 +1905,17 @@ const metaPanel = (() => {
   function goTo(view) {
     document.querySelector(`.nav button[data-view="${view}"]`)?.click();
   }
-  // Opens the create form (from the Campaigns screen).
+  // Opens the builder with a new campaign in the selected ad account (from the Campaigns screen).
   async function create() {
     goTo('meta-campaigns');
     await open();
-    get('created').hidden = true;
     showStudio(true, true);
+    if (build.campaigns.length) {
+      if (!selC()) sel = { c: build.campaigns.at(-1).id, s: null, a: null };
+      return loadNode();
+    }
+    if (!current()) return message('Select a Meta ad account first.', true, 'create-result');
+    addCampaign();
   }
   // Copies an existing campaign into the create form: same account, app, goal, budget, audience, languages,
   // page, copy and media (ads keep the source ad names). The UA edits what differs, then creates.
@@ -1410,10 +1924,17 @@ const metaPanel = (() => {
     await open();
     if (!accounts.some(item => item.id === account)) return message('The Meta token in use cannot reach ad account ' + account + '.', true);
     showStudio(true, true);
-    get('created').hidden = true;
     message('Copying the campaign…', false, 'create-result');
     let source;
     try { source = await api('source', { account, id }); } catch (error) { return message(error.message, true, 'create-result'); }
+    commit();
+    const target = accounts.find(item => item.id === account);
+    const c = blankCampaign(target);
+    build.campaigns.push(c);
+    sel = { c: c.id, s: c.adsets[0].id, a: null };
+    multi = [];
+    await loadNode();
+    loadingNode = true;
     const { campaign, adset } = source;
     const set = adset || {};
     const targeting = set.targeting || {};
@@ -1491,12 +2012,18 @@ const metaPanel = (() => {
       localStorage.setItem('vionyx_media_source', mediaSource);
     }
     conditionalFields();
-    stage = 0;
-    reached = stages.length - 1;
-    showStage(0);
+    loadingNode = false;
+    const state = formState();
+    Object.assign(c.data, pick(state, [...CAMPAIGN_KEYS, ...BUDGET_KEYS]));
+    Object.assign(c.adsets[0].data, pick(state, [...ADSET_KEYS, ...BUDGET_KEYS]));
+    c.appName = apps.find(app => app.id === c.data.appId)?.name || '';
+    c.adsets[0].media = currentMedia([]);
+    saveBuild();
+    renderTree();
+    showLevel(level());
     message(`Copied “${campaign.name}”. Change the name, countries or media, then create.${skipped ? ` ${skipped} ad${skipped === 1 ? ' was' : 's were'} not copied (only one media type, up to ${MEDIA_LIMIT}).` : ''}${!adset ? ' The source has no ad set: check the audience.' : ''}`, false, 'create-result');
   }
   conditionalFields();
-  renderQueue();
-  return { open, create, duplicate, clear: () => { form.reset(); stage = reached = 0; get('connect').reset(); selectConnectionTab(connectionTabs[0]); conditionalFields(); connection({ connected: false }); } };
+  defaults = formState();
+  return { open, create, duplicate, clear: () => { form.reset(); build = { campaigns: [] }; buildFor = null; sel = null; multi = []; clearTimeout(jobsTimer); jobs = []; get('connect').reset(); selectConnectionTab(connectionTabs[0]); conditionalFields(); connection({ connected: false }); } };
 })();

@@ -31,6 +31,7 @@ for worker_marker, path in (
     ("/* VIONYX_META_SPEND */", "worker/meta-spend.js"),
     ("/* VIONYX_USERS */", "worker/users.js"),
     ("/* VIONYX_MEDIA */", "worker/media.js"),
+    ("/* VIONYX_META_JOBS */", "worker/meta-jobs.js"),
 ):
     if source.count(worker_marker) != 1:
         raise SystemExit(f"Expected exactly one {worker_marker} marker in worker source")
