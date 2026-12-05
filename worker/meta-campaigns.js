@@ -55,6 +55,17 @@ async function metaSecretCheck(env) {
       rows.push({ name, result: response.ok && payload.id ? 'signed: this app' : metaProofRejected(payload.error) ? 'another app: sent unsigned' : 'Meta error ' + (payload.error?.code || response.status) });
     } catch { rows.push({ name, result: 'Meta unreachable' }); }
   }
+  // The Meta app each token was issued through: its App Secret is the one that signs that token.
+  await Promise.all(rows.map(async row => {
+    const token = tokens.find(([name]) => name === row.name)?.[1];
+    if (!token || row.result.startsWith('same token')) return;
+    try {
+      const response = await metaFetch(token, new URL('app?fields=id,name', META_GRAPH), { headers: { authorization: 'Bearer ' + token, accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(15000) });
+      const app = await response.json().catch(() => ({}));
+      if (response.ok && metaId(app.id)) row.app = { id: app.id, name: String(app.name || '').slice(0, 120) };
+      else row.app_error = String(app.error?.message || 'HTTP ' + response.status).replaceAll(token, '[redacted]').slice(0, 200);
+    } catch {}
+  }));
   return { secret_set: Boolean(metaAppSecret), tokens: rows };
 }
 const metaEncoder = new TextEncoder();
