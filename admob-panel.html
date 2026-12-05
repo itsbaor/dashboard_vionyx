@@ -1,0 +1,120 @@
+<style>
+#admob-data .adm-card{padding:16px 18px 14px;min-width:0}
+.adm-filterbar{display:flex;flex-wrap:wrap;align-items:center;gap:7px}
+.adm-label{color:#8592a5;font-size:11px;font-weight:700;margin-right:2px}
+.adm-chip{position:relative}
+.adm-chip>button{height:32px;display:inline-flex;align-items:center;gap:6px;padding:0 10px;border:1px solid #e1e7f0;border-radius:9px;background:#fff;color:#3a4b63;font:700 11px 'DM Sans';cursor:pointer;white-space:nowrap}
+.adm-chip>button:hover{border-color:#b9c5ff}
+.adm-chip>button[data-active="true"]{background:#eef1ff;border-color:#b9c5ff;color:#3246c2}
+.adm-chip>button b{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#536bed;color:#fff;font-size:10px}
+.adm-chip>button::after{content:'▾';color:#8a97aa;font-size:9px}
+.adm-pop{position:absolute;top:38px;left:0;z-index:30;width:330px;max-width:calc(100vw - 30px);padding:10px;border:1px solid #dfe5ef;border-radius:12px;background:#fff;box-shadow:0 18px 50px #12234033}
+.adm-pop[hidden]{display:none}
+.adm-pop input[type=search]{width:100%;height:34px;border:1px solid #cdd6e6;border-radius:8px;padding:0 10px;font:600 12px 'DM Sans';box-sizing:border-box}
+.adm-pop-list{max-height:280px;overflow:auto;margin:8px 0;display:grid;gap:1px}
+.adm-pop-list label{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:7px;padding:5px 6px;border-radius:7px;font-size:12px;color:#33445c;cursor:pointer}
+.adm-pop-list label:hover{background:#f4f6fb}
+.adm-pop-list label span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-pop-list label small{color:#8a97aa;font-size:10px;font-weight:700}
+.adm-pop-list .adm-all{border-bottom:1px solid #eef1f6;border-radius:0;padding-bottom:7px;margin-bottom:3px;font-weight:700}
+.adm-pop-empty{padding:14px;color:#8a97aa;font-size:12px;text-align:center}
+.adm-pop-foot{display:flex;gap:6px;justify-content:flex-end}
+.adm-pop-foot .btn{height:30px}
+.adm-active{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:9px;font-size:11px;color:#8592a5;font-weight:700}
+.adm-active[hidden]{display:none}
+.adm-tag{display:inline-flex;align-items:center;gap:5px;max-width:280px;padding:3px 4px 3px 9px;border-radius:7px;background:#eef1ff;color:#3246c2;font-weight:700}
+.adm-tag span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-tag button{border:0;background:none;color:#6a7bd8;cursor:pointer;font-size:13px;line-height:1;padding:0 3px}
+.adm-tag-clear{border:0;background:none;color:#b42318;font:700 11px 'DM Sans';cursor:pointer}
+.adm-tabs{display:flex;align-items:center;gap:6px;margin-top:14px;border-bottom:1px solid #edf0f6}
+.adm-tabs>button{border:0;background:none;padding:9px 12px;font:700 12px 'DM Sans';color:#7a889c;border-bottom:2px solid transparent;margin-bottom:-1px;cursor:pointer}
+.adm-tabs>button[aria-selected="true"]{color:#3246c2;border-bottom-color:#536bed}
+.adm-tabs .adm-tabs-right{margin-left:auto;display:flex;gap:6px;padding-bottom:6px}
+.adm-tabs .btn{height:30px;font-size:11px;display:inline-flex;align-items:center;gap:6px}
+.adm-tabs>button{display:inline-flex;align-items:center;gap:6px}
+.adm-ic{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.adm-meta{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:10px;color:#8592a5;font-size:11px;font-weight:600}
+.adm-meta b{color:#2e3f57}
+.adm-meta input{margin-left:auto;width:230px;height:32px;border:1px solid #e1e7f0;border-radius:9px;padding:0 10px;font:600 12px 'DM Sans'}
+.adm-meta .adm-status[data-error="true"]{color:#b42318}
+.adm-tablewrap{max-height:calc(100vh - 330px);min-height:260px;border:1px solid #edf0f5;border-radius:12px;margin-top:10px}
+.adm-table{width:100%;border-collapse:separate;border-spacing:0;white-space:nowrap}
+.adm-table th{position:sticky;top:0;z-index:2;background:#f8f9fd;padding:10px 10px;color:#6f7d92;font-size:10px;letter-spacing:.2px;text-transform:none;border-bottom:1px solid #e9edf4;cursor:pointer;user-select:none}
+.adm-table th:hover{color:#3246c2}
+.adm-table th[aria-sort="descending"]::after{content:' ↓';color:#536bed}.adm-table th[aria-sort="ascending"]::after{content:' ↑';color:#536bed}
+.adm-table .adm-total td{position:sticky;top:35px;z-index:1;background:#f3f5ff;color:#3246c2;font-weight:800;border-bottom:1px solid #dfe4fb}
+.adm-table td{padding:8px 10px;font-size:11.5px;color:#3a4b63;font-variant-numeric:tabular-nums;border-top:1px solid #f1f3f7}
+.adm-table td.adm-dim{font-weight:600;color:#22324a;max-width:340px;overflow:hidden;text-overflow:ellipsis}
+.adm-table td.adm-num{width:1%}
+.adm-table tbody tr:hover td{background:#f8faff}
+.adm-money{color:#0f8a6a;font-weight:700}
+.adm-share{display:inline-block;width:38px;height:5px;margin-right:6px;border-radius:3px;background:#edf0f6;vertical-align:middle;overflow:hidden}
+.adm-share i{display:block;height:100%;background:#52c49f}
+.adm-chartbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px;font-size:11px;font-weight:700;color:#6f7d92}
+.adm-chartbar .select{height:32px;min-width:0;font-size:11px}
+.adm-chartbar .view-switch{height:32px;margin-left:auto}
+.adm-chartbar .view-switch button{font-size:11px;padding:0 10px}
+.adm-chart{position:relative;margin-top:10px;border:1px solid #edf0f5;border-radius:12px;padding:12px 12px 6px;min-height:340px}
+.adm-chart svg{display:block;width:100%;height:340px}
+.adm-chart .ax{fill:#8a97aa;font:600 10px 'DM Sans'}
+.adm-chart .grid{stroke:#eef1f6}
+.adm-legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:11px;font-weight:700;color:#44556d}
+.adm-legend span{display:inline-flex;align-items:center;gap:6px;max-width:260px}
+.adm-legend i{width:10px;height:10px;border-radius:3px;flex:none}
+.adm-legend em{font-style:normal;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-tip{position:absolute;z-index:5;pointer-events:none;min-width:170px;max-width:300px;padding:8px 10px;border-radius:10px;background:#162238ee;color:#fff;font-size:11px;box-shadow:0 8px 24px #0004}
+.adm-tip[hidden]{display:none}
+.adm-tip b{display:block;margin-bottom:4px}
+.adm-tip div{display:flex;justify-content:space-between;gap:12px}
+.adm-tip div span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-drawer{position:fixed;top:0;right:0;bottom:0;z-index:60;width:min(380px,100vw);display:flex;flex-direction:column;background:#fff;box-shadow:-18px 0 50px #1223402e}
+.adm-drawer[hidden],.adm-shade[hidden]{display:none}
+.adm-shade{position:fixed;inset:0;z-index:59;background:#0f1a3026}
+.adm-drawer header{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid #edf0f6;font-weight:800;color:#18273e}
+.adm-drawer header button{border:0;background:none;font-size:20px;color:#7a889c;cursor:pointer}
+.adm-drawer section{flex:1;overflow:auto;padding:6px 16px 12px}
+.adm-drawer h4{display:flex;justify-content:space-between;margin:14px 0 6px;color:#6f7d92;font-size:10px;letter-spacing:.6px;text-transform:uppercase}
+.adm-field{display:grid;grid-template-columns:18px minmax(0,1fr) auto auto;align-items:center;gap:8px;padding:5px 4px;border-radius:7px;font-size:12px;font-weight:600;color:#33445c}
+.adm-field:hover{background:#f6f8fc}
+.adm-field[data-off="true"]{opacity:.45}
+.adm-field button{width:22px;height:22px;border:1px solid #e1e7f0;border-radius:6px;background:#fff;color:#6f7d92;cursor:pointer;font-size:10px}
+.adm-field button:disabled{visibility:hidden}
+.adm-drawer footer{display:flex;gap:8px;justify-content:flex-end;padding:12px 16px;border-top:1px solid #edf0f6}
+.adm-note{margin:8px 0 0;font-size:11px;color:#8592a5}
+@media(max-width:740px){.adm-meta input{margin-left:0;width:100%}.adm-tablewrap{max-height:62vh}}
+</style>
+<section class="view" id="admob-data">
+<section class="card adm-card">
+<div class="adm-filterbar" id="admobFilters" role="toolbar" aria-label="AdMob filters"><span class="adm-label">Filter</span></div>
+<div class="adm-active" id="admobActive" hidden></div>
+<div class="adm-tabs" role="tablist">
+<button type="button" role="tab" data-adm-tab="table" aria-selected="true"><svg class="adm-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>Table</button>
+<button type="button" role="tab" data-adm-tab="chart" aria-selected="false"><svg class="adm-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5h16"/><path d="m5 15 4.5-5 3.5 3 6-7"/></svg>Chart</button>
+<div class="adm-tabs-right"><button class="btn" type="button" id="admobEdit"><svg class="adm-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M4 12h7M4 18h10"/><circle cx="17" cy="6" r="2"/><circle cx="14" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>Rows &amp; metrics</button><button class="btn" type="button" id="admobLink" title="Copy a link to this exact view"><svg class="adm-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>Copy link</button><button class="btn" type="button" id="admobCsv"><svg class="adm-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5"/><path d="M5 19.5h14"/></svg>CSV</button><button class="btn" type="button" id="admobReload" title="Reload from AdMob" aria-label="Reload from AdMob"><svg class="adm-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/></svg></button></div>
+</div>
+<div class="adm-meta"><span id="admobSummary">Rows: — · Metrics: —</span><span class="adm-status" id="admobStatus"></span><input type="search" id="admobSearch" placeholder="Search rows…" aria-label="Search rows"></div>
+<div id="admobTablePane">
+<div class="tablewrap adm-tablewrap"><table class="adm-table"><thead id="admobHead"></thead><tbody id="admobBody"><tr><td class="no-data">Loading AdMob report…</td></tr></tbody></table></div>
+</div>
+<div id="admobChartPane" hidden>
+<div class="adm-chartbar">
+<label>Metric <select class="select" id="admobChartMetric"></select></label>
+<label>Breakdown <select class="select" id="admobChartBreak"></select></label>
+<label>Top <select class="select" id="admobChartTop"><option value="5">5</option><option value="10">10</option><option value="15">15</option></select></label>
+<div class="view-switch" role="group" aria-label="Chart type"><button type="button" data-chart-type="line" aria-pressed="true">Line</button><button type="button" data-chart-type="column" aria-pressed="false">Column</button><button type="button" data-chart-type="share" aria-pressed="false">Column %</button></div>
+</div>
+<div class="adm-chart" id="admobChart"><div class="no-data">Loading chart…</div><div class="adm-tip" id="admobTip" hidden></div></div>
+<div class="adm-legend" id="admobLegend"></div>
+</div>
+</section>
+<div class="adm-shade" id="admobShade" hidden></div>
+<aside class="adm-drawer" id="admobDrawer" hidden aria-label="Edit report">
+<header>Edit report<button type="button" id="admobDrawerClose" aria-label="Close">×</button></header>
+<section>
+<h4><span>Rows (dimensions)</span><span id="admobDimCount"></span></h4><div id="admobDimList"></div>
+<h4><span>Metrics (columns)</span><span id="admobMetCount"></span></h4><div id="admobMetList"></div>
+<p class="adm-note">App version, OS version and SDK version cannot be combined with earnings or eCPM (AdMob limit).</p>
+</section>
+<footer><button class="btn" type="button" id="admobReset">Reset</button><button class="btn primary" type="button" id="admobApply">Apply</button></footer>
+</aside>
+</section>

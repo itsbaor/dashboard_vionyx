@@ -14,6 +14,8 @@ page = (root / "index.html").read_text()
 for marker, path in (
     ("<!-- VIONYX_CAMPAIGNS_PANEL -->", "campaigns-panel.html"),
     ("/* VIONYX_CAMPAIGNS_SCRIPT */", "campaigns-panel.js"),
+    ("<!-- VIONYX_ADMOB_PANEL -->", "admob-panel.html"),
+    ("/* VIONYX_ADMOB_SCRIPT */", "admob-panel.js"),
     ("<!-- VIONYX_META_PANEL -->", "meta-panel.html"),
     ("/* VIONYX_META_SCRIPT */", "meta-panel.js"),
     ("<!-- VIONYX_MEDIA_PANEL -->", "media-panel.html"),
