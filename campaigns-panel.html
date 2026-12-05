@@ -1,0 +1,81 @@
+<style>
+#campaigns .cmp-card{padding:18px 18px 12px;min-width:0}
+.cmp-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.cmp-head h2{margin:0;font-size:17px;color:#18273e}
+.cmp-sub{margin:4px 0 0;color:#6a7a90;font-size:12px;font-weight:600}
+.cmp-sub b{color:#2e3f57}
+.cmp-actions{display:flex;gap:8px;flex-wrap:wrap}
+.cmp-filters{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.cmp-filters input[type=search]{flex:1 1 240px;min-width:0;height:38px;border:1px solid #e1e7f0;border-radius:10px;padding:0 12px;background:#fff;color:#2e3f57;font:600 12px 'DM Sans';box-shadow:0 2px 5px #13243b08}
+.cmp-filters .select{height:38px;min-width:130px;font-size:12px;font-weight:700;color:#2e3f57}
+.cmp-bulk{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px;padding:9px 12px;border:1px solid #cbd4ff;border-radius:12px;background:#f3f5ff;font-size:12px;font-weight:700;color:#3046aa}
+.cmp-bulk[hidden],.cmp-note[hidden]{display:none}
+.cmp-bulk input{width:74px;height:32px;border:1px solid #cbd4ff;border-radius:8px;padding:0 8px;font:700 12px 'DM Sans'}
+.cmp-bulk .btn{height:32px}
+.cmp-bulk .cmp-bulk-state{margin-left:auto;font-weight:600;color:#53627e}
+.cmp-note{margin:10px 0 0;font-size:11px;color:#8a490d}
+.cmp-table{width:100%;border-collapse:collapse}
+.cmp-table th{white-space:nowrap}
+.cmp-table th[data-sort]{cursor:pointer;user-select:none}
+.cmp-table th[data-sort]:hover{color:#536bed}
+.cmp-table th[aria-sort] {color:#3246c2}
+.cmp-table th[aria-sort="descending"]::after{content:' ↓'}.cmp-table th[aria-sort="ascending"]::after{content:' ↑'}
+.cmp-table td{font-size:11px;vertical-align:middle}
+.cmp-table .cmp-check{width:26px;padding-right:0}
+.cmp-name{min-width:260px;max-width:430px}
+.cmp-name-line{display:flex;align-items:center;gap:6px}
+.cmp-name-text{color:#22324a;font-weight:700;overflow-wrap:anywhere}
+.cmp-meta{display:block;margin-top:3px;color:#8592a5;font-size:10px;font-weight:600;overflow-wrap:anywhere}
+.cmp-expand{flex:none;width:20px;height:20px;border:1px solid #e1e7f0;border-radius:6px;background:#fff;color:#536bed;font-size:10px;cursor:pointer;line-height:1}
+.cmp-expand[aria-expanded="true"]{background:#eef1ff}
+.cmp-child td{background:#fafbfe}
+.cmp-child .cmp-name{padding-left:38px}
+.cmp-switch{position:relative;width:36px;height:20px;border-radius:20px;border:0;background:#cfd6e2;cursor:pointer;flex:none;transition:background .15s}
+.cmp-switch::after{content:'';position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0003;transition:left .15s}
+.cmp-switch[aria-checked="true"]{background:#18a77f}
+.cmp-switch[aria-checked="true"]::after{left:19px}
+.cmp-switch:disabled{opacity:.5;cursor:wait}
+.cmp-state{display:block;margin-top:3px;font-size:9px;font-weight:700;color:#8a490d;white-space:nowrap}
+.cmp-budget{border:0;background:none;padding:2px 4px;border-radius:6px;font:700 11px 'DM Sans';color:#2e3f57;cursor:pointer;white-space:nowrap}
+.cmp-budget:hover{background:#eef1ff;color:#3246c2}
+.cmp-budget::after{content:' ✎';color:#9aa5b2;font-size:10px}
+.cmp-budget-edit{display:inline-flex;gap:4px;align-items:center}
+.cmp-budget-edit input{width:84px;height:28px;border:1px solid #9fb0f5;border-radius:7px;padding:0 6px;font:700 11px 'DM Sans';text-align:right}
+.cmp-budget-edit button{height:28px;width:28px;border:1px solid #e1e7f0;border-radius:7px;background:#fff;cursor:pointer}
+.cmp-muted{color:#9aa5b2;font-size:10px;font-weight:600;white-space:nowrap}
+.cmp-row-actions{display:flex;gap:5px;justify-content:flex-end;white-space:nowrap}
+.cmp-row-actions .btn{height:28px;padding:0 9px;font-size:11px}
+.cmp-pos{color:#168866;font-weight:700}.cmp-neg{color:#b42318;font-weight:700}
+.cmp-net{display:inline-block;padding:1px 6px;border-radius:5px;background:#edf1f6;color:#45556d;font-size:9px;font-weight:700}
+</style>
+<section class="view" id="campaigns">
+<section class="card cmp-card">
+<div class="cmp-head">
+<div><h2>Campaigns</h2><p class="cmp-sub" id="cmpSub">Loading…</p></div>
+<div class="cmp-actions"><button class="btn" type="button" id="cmpRefresh">↻ Refresh</button><button class="btn primary" type="button" id="cmpNew">＋ New campaign</button></div>
+</div>
+<div class="cmp-filters" role="toolbar" aria-label="Campaign filters">
+<input type="search" id="cmpSearch" placeholder="Search campaign, ID or ad account…" aria-label="Search campaigns">
+<select class="select" id="cmpApp" aria-label="App"><option value="">All apps</option></select>
+<select class="select" id="cmpOwner" aria-label="UA"><option value="">All UAs</option></select>
+<select class="select" id="cmpNet" aria-label="Network"><option value="">All networks</option></select>
+<select class="select" id="cmpStatus" aria-label="Status"><option value="">All statuses</option><option value="on">On</option><option value="off">Off</option></select>
+</div>
+<div class="cmp-bulk" id="cmpBulk" hidden>
+<span id="cmpBulkCount">0 selected</span>
+<button class="btn" type="button" data-bulk="off">Turn off</button>
+<button class="btn" type="button" data-bulk="on">Turn on</button>
+<span>Budget</span><input id="cmpBulkPct" type="number" step="1" placeholder="+20" aria-label="Budget change in percent"><span>%</span>
+<button class="btn" type="button" data-bulk="budget">Apply</button>
+<button class="btn" type="button" data-bulk="clear">Clear</button>
+<span class="cmp-bulk-state" id="cmpBulkState" role="status"></span>
+</div>
+<p class="cmp-note" id="cmpNote" hidden></p>
+<div class="tablewrap"><table class="cmp-table"><thead><tr id="cmpHead">
+<th class="cmp-check"><input type="checkbox" id="cmpAll" aria-label="Select all shown Meta campaigns"></th>
+<th>Campaign</th><th>On/Off</th><th class="right">Budget</th>
+<th class="right" data-sort="spend">Spend</th><th class="right" data-sort="installs">Installs</th><th class="right" data-sort="cpi">CPI</th>
+<th class="right" data-sort="revenue">Ad revenue</th><th class="right" data-sort="profit">Profit</th><th class="right" data-sort="roas">ROAS</th><th></th>
+</tr></thead><tbody id="cmpBody"><tr><td colspan="11" class="no-data">Loading campaigns…</td></tr></tbody></table></div>
+</section>
+</section>

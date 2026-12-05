@@ -12,6 +12,8 @@ root, dist = map(pathlib.Path, sys.argv[1:])
 source = (root / "worker/index.js").read_text()
 page = (root / "index.html").read_text()
 for marker, path in (
+    ("<!-- VIONYX_CAMPAIGNS_PANEL -->", "campaigns-panel.html"),
+    ("/* VIONYX_CAMPAIGNS_SCRIPT */", "campaigns-panel.js"),
     ("<!-- VIONYX_META_PANEL -->", "meta-panel.html"),
     ("/* VIONYX_META_SCRIPT */", "meta-panel.js"),
     ("<!-- VIONYX_MEDIA_PANEL -->", "media-panel.html"),

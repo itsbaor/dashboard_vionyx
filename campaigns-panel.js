@@ -1,0 +1,366 @@
+// Campaigns: the UA's working screen. Numbers for the selected period from Adjust (Meta spend aligned), joined
+// with every live Meta campaign of every ad account the team token reaches, so status, budget and duplicate are
+// one click away without choosing an ad account. Other networks are listed read-only.
+const campaignsPanel = (() => {
+  const el = id => document.getElementById(id);
+  const body = el('cmpBody');
+  let numbers = null, numbersKey = '', numbersSeq = 0;
+  let metaState = 'idle', metaError = '', metaFailed = [], metaSeq = 0;
+  const metaInfo = new Map(), asked = new Set(), expanded = new Set(), picked = new Set(), busyIds = new Set();
+  let rows = [], shown = [], sort = { key: 'spend', dir: -1 }, editing = '', editOwner = '', bulkRunning = false;
+
+  const idOf = label => (String(label || '').match(/\((\d{6,})\)\s*$/) || [])[1] || '';
+  const nameOf = label => String(label || '').replace(/\s*\(\d{6,}\)\s*$/, '') || 'Unassigned';
+  const appCode = name => { const m = String(name || '').match(/(?:^|[^a-z0-9])v\s?0*(\d{1,3})(?![0-9])/i); return m && Number(m[1]) > 0 ? 'V' + m[1].padStart(3, '0') : ''; };
+  const ownerOf = app => uaRoster.find(r => r.code === app)?.owner || '';
+  const appName = app => uaRoster.find(r => r.code === app)?.name || '';
+  const decimals = currency => new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits;
+  const major = (value, currency) => Number(value) / 10 ** decimals(currency);
+  const budgetText = (value, currency) => new Intl.NumberFormat('en', { style: 'currency', currency, maximumFractionDigits: decimals(currency) }).format(major(value, currency));
+  const toMinor = (text, currency) => {
+    const parts = /^(\d+)(?:[.,](\d+))?$/.exec(String(text).trim());
+    const places = decimals(currency);
+    if (!parts || (parts[2]?.length || 0) > places) throw new Error('Enter a valid amount in ' + currency + '.');
+    const amount = Number(parts[1] + (parts[2] || '').padEnd(places, '0'));
+    if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('Enter a positive amount.');
+    return amount;
+  };
+
+  async function metaApi(path, params = {}, data) {
+    const query = new URLSearchParams(params);
+    const response = await fetch('/api/meta/' + path + (query.size ? '?' + query : ''), {
+      cache: 'no-store', ...(data && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw Object.assign(new Error(result.error || 'Meta request failed.'), { status: response.status });
+    return result;
+  }
+
+  // --- data -------------------------------------------------------------------------------------------------
+  async function loadNumbers(force) {
+    const query = rangeQuery();
+    if (!force && numbersKey === query && numbers) return;
+    if (!force && typeof uaData !== 'undefined' && uaData && !uaData.__light && uaDataKey === query) { numbers = uaData; numbersKey = query; return; }
+    const seq = ++numbersSeq;
+    if (numbersKey !== query) { numbers = null; render(); }
+    const response = await fetch((force ? '/api/ua?' + query + '&fresh=1' : freshParam('/api/ua?' + query)), { cache: 'no-store' });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || 'Could not load campaign numbers.');
+    if (seq !== numbersSeq) return;
+    numbers = data.adjust; numbersKey = query;
+  }
+  async function loadMeta(force) {
+    const seq = ++metaSeq;
+    metaState = 'loading'; metaError = '';
+    render();
+    try {
+      const data = await metaApi('overview', force ? { fresh: '1' } : {});
+      if (seq !== metaSeq) return;
+      for (const row of data.rows) metaInfo.set(row.id, { ...row, live: true });
+      metaFailed = data.failed || [];
+      metaState = 'ready';
+    } catch (error) {
+      if (seq !== metaSeq) return;
+      metaState = 'error';
+      metaError = error.status === 401 ? 'Meta is not connected: numbers are shown, but on/off, budget and duplicate need the team Meta token.' : error.message;
+    }
+    render();
+  }
+  // Campaigns with numbers but outside the live list (paused): their status and budget are fetched on demand.
+  let lookupTimer = 0;
+  function lookupMissing() {
+    clearTimeout(lookupTimer);
+    lookupTimer = setTimeout(async () => {
+      if (metaState !== 'ready') return;
+      const ids = shown.filter(row => row.network === 'Meta' && row.id && !metaInfo.has(row.id) && !asked.has(row.id)).slice(0, 300).map(row => row.id);
+      if (!ids.length) return;
+      ids.forEach(id => asked.add(id));
+      try {
+        const data = await metaApi('overview', { ids: ids.join(',') });
+        for (const row of data.rows) metaInfo.set(row.id, row);
+        render();
+      } catch {}
+    }, 150);
+  }
+
+  function build() {
+    const merged = new Map();
+    for (const c of numbers?.campaigns || []) {
+      const network = netGroup(c.network);
+      if (network === 'Organic') continue;
+      const id = idOf(c.campaign);
+      const key = id ? network + ':' + id : network + ':' + c.app + ':' + c.campaign;
+      const row = merged.get(key) || { key, id, name: nameOf(c.campaign), app: c.app || '', network, spend: 0, installs: 0, revenue: 0 };
+      row.spend += Number(c.spend) || 0;
+      row.installs += Number(c.installs) || 0;
+      row.revenue += Number(c.ad_revenue) || 0;
+      merged.set(key, row);
+    }
+    for (const info of metaInfo.values()) {
+      if (!info.live || merged.has('Meta:' + info.id)) continue;
+      merged.set('Meta:' + info.id, { key: 'Meta:' + info.id, id: info.id, name: info.name, app: appCode(info.name), network: 'Meta', spend: 0, installs: 0, revenue: 0 });
+    }
+    rows = [...merged.values()].map(row => {
+      const meta = row.network === 'Meta' && row.id ? metaInfo.get(row.id) || null : null;
+      const app = row.app && row.app !== 'Unknown' ? row.app : appCode(meta?.name || row.name);
+      return { ...row, app, owner: ownerOf(app), meta, name: meta?.name || row.name, profit: row.revenue - row.spend, cpi: row.installs ? row.spend / row.installs : 0, roas: row.spend ? row.revenue / row.spend : 0 };
+    });
+  }
+
+  // --- filters --------------------------------------------------------------------------------------------
+  function fillSelect(select, values, label) {
+    const keep = select.value;
+    select.innerHTML = `<option value="">${label}</option>` + values.map(([value, text]) => `<option value="${esc(value)}">${esc(text)}</option>`).join('');
+    if (values.some(([value]) => value === keep)) select.value = keep;
+  }
+  function filters() {
+    const apps = [...new Set(rows.map(row => row.app).filter(Boolean))].sort();
+    fillSelect(el('cmpApp'), apps.map(app => [app, app + (appName(app) ? ' · ' + appName(app) : '')]), 'All apps');
+    const owners = [...new Set([...uaRoster.map(r => r.owner), ...rows.map(row => row.owner)].filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    fillSelect(el('cmpOwner'), owners.map(owner => [owner, owner]), 'All UAs');
+    const nets = [...new Set(rows.map(row => row.network))].sort((a, b) => (b === 'Meta') - (a === 'Meta') || a.localeCompare(b));
+    fillSelect(el('cmpNet'), nets.map(net => [net, net]), 'All networks');
+  }
+  const isOn = row => row.meta?.status === 'ACTIVE';
+  function filtered() {
+    const q = el('cmpSearch').value.trim().toLowerCase(), app = el('cmpApp').value, owner = el('cmpOwner').value, net = el('cmpNet').value, status = el('cmpStatus').value;
+    return rows.filter(row => (!app || row.app === app) && (!owner || row.owner === owner) && (!net || row.network === net)
+      && (!status || (status === 'on' ? isOn(row) : row.meta && !isOn(row)))
+      && (!q || `${row.name} ${row.id} ${row.meta?.account_name || ''} ${row.meta?.account || ''} ${row.app}`.toLowerCase().includes(q)))
+      .sort((a, b) => sort.dir * ((a[sort.key] || 0) - (b[sort.key] || 0)) || b.spend - a.spend || isOn(b) - isOn(a) || a.name.localeCompare(b.name));
+  }
+
+  // --- render ---------------------------------------------------------------------------------------------
+  function budgetCell(owner, item, type, currency) {
+    const amount = Number(item.daily_budget) || Number(item.lifetime_budget);
+    if (!amount) return '';
+    const key = type + ':' + item.id;
+    if (editing === key) return `<span class="cmp-budget-edit" data-key="${esc(key)}"><input value="${esc(major(amount, currency))}" aria-label="New budget in ${esc(currency)}" data-budget-input><button type="button" data-budget-save title="Save">✓</button><button type="button" data-budget-cancel title="Cancel">✕</button></span>`;
+    return `<button type="button" class="cmp-budget" data-budget="${esc(key)}" data-owner="${esc(owner)}" title="Edit ${Number(item.daily_budget) ? 'daily' : 'lifetime'} budget">${esc(budgetText(amount, currency))}${Number(item.daily_budget) ? '' : ' total'}</button>`;
+  }
+  function campaignBudget(row) {
+    const meta = row.meta;
+    if (!meta) return `<span class="cmp-muted">${row.network === 'Meta' ? (metaState === 'ready' ? '…' : '') : 'View only'}</span>`;
+    if (Number(meta.daily_budget) || Number(meta.lifetime_budget)) return budgetCell(row.key, meta, 'campaign', meta.currency);
+    const sets = meta.adsets.filter(set => Number(set.daily_budget) || Number(set.lifetime_budget));
+    const live = sets.filter(set => set.status === 'ACTIVE');
+    if (sets.length === 1) return budgetCell(row.key, sets[0], 'adset', meta.currency);
+    if (!sets.length) return '<span class="cmp-muted">—</span>';
+    const total = (live.length ? live : sets).reduce((sum, set) => sum + (Number(set.daily_budget) || 0), 0);
+    return `<span class="cmp-muted" title="Ad set budgets (ABO): open the row to edit each one">${total ? esc(budgetText(total, meta.currency)) + ' · ' : ''}${sets.length} ad sets</span>`;
+  }
+  function switchHtml(type, item, owner) {
+    if (!['ACTIVE', 'PAUSED'].includes(item.status)) return `<span class="cmp-state">${esc(String(item.effective_status || item.status || '').toLowerCase().replaceAll('_', ' '))}</span>`;
+    const on = item.status === 'ACTIVE', key = type + ':' + item.id;
+    const delivery = item.effective_status && !['ACTIVE', 'PAUSED'].includes(item.effective_status) ? `<span class="cmp-state">${esc(item.effective_status.toLowerCase().replaceAll('_', ' '))}</span>` : '';
+    return `<button type="button" class="cmp-switch" role="switch" aria-checked="${on}" aria-label="${on ? 'Turn off' : 'Turn on'} ${esc(item.name)}" data-toggle="${esc(key)}" data-owner="${esc(owner)}"${busyIds.has(key) ? ' disabled' : ''}></button>${delivery}`;
+  }
+  function adsManager(row) {
+    return 'https://adsmanager.facebook.com/adsmanager/manage/campaigns?' + new URLSearchParams({ act: row.meta.account.slice(4), selected_campaign_ids: row.id });
+  }
+  function rowHtml(row) {
+    const meta = row.meta, canAct = Boolean(meta);
+    const hasSets = meta && meta.adsets.length > 0;
+    const sub = [row.app && row.app + (appName(row.app) ? ' · ' + appName(row.app) : ''), row.owner, meta ? meta.account_name : '', row.id].filter(Boolean).join(' · ');
+    const profitClass = row.profit > 0 ? 'cmp-pos' : row.profit < 0 ? 'cmp-neg' : '';
+    let html = `<tr class="cmp-row" data-path="${esc(row.key)}" data-key="${esc(row.key)}">
+<td class="cmp-check">${canAct ? `<input type="checkbox" data-pick="${esc(row.key)}"${picked.has(row.key) ? ' checked' : ''} aria-label="Select ${esc(row.name)}">` : ''}</td>
+<td class="cmp-name"><div class="cmp-name-line">${hasSets ? `<button type="button" class="cmp-expand" data-expand="${esc(row.key)}" aria-expanded="${expanded.has(row.key)}" title="Ad sets">${expanded.has(row.key) ? '▾' : '▸'}</button>` : ''}<span class="cmp-name-text">${esc(row.name)}</span>${row.network !== 'Meta' ? `<span class="cmp-net">${esc(row.network)}</span>` : ''}</div><span class="cmp-meta">${esc(sub)}</span></td>
+<td>${meta ? switchHtml('campaign', meta, row.key) : `<span class="cmp-muted">${row.network === 'Meta' ? (metaState === 'loading' ? 'Loading…' : '—') : 'View only'}</span>`}</td>
+<td class="right">${campaignBudget(row)}</td>
+<td class="right">${money(row.spend)}</td><td class="right">${compact(row.installs)}</td><td class="right">${row.installs ? money(row.cpi) : '—'}</td>
+<td class="right">${money(row.revenue)}</td><td class="right ${profitClass}">${money(row.profit)}</td><td class="right">${row.spend ? (row.roas * 100).toFixed(1) + '%' : '—'}</td>
+<td><div class="cmp-row-actions">${canAct ? `<button type="button" class="btn" data-dup="${esc(row.key)}" title="Copy this campaign into the create form">Duplicate</button><a class="btn" href="${esc(adsManager(row))}" target="_blank" rel="noopener noreferrer" title="Open in Ads Manager">↗</a>` : ''}</div></td></tr>`;
+    if (hasSets && expanded.has(row.key)) {
+      for (const set of meta.adsets) {
+        html += `<tr class="cmp-child"><td></td><td class="cmp-name"><span class="cmp-name-text">${esc(set.name)}</span><span class="cmp-meta">Ad set · ${esc(set.id)}</span></td>
+<td>${switchHtml('adset', set, row.key)}</td><td class="right">${budgetCell(row.key, set, 'adset', meta.currency) || '<span class="cmp-muted">CBO</span>'}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
+      }
+    }
+    return html;
+  }
+  function summary(list) {
+    const spend = list.reduce((sum, row) => sum + row.spend, 0), revenue = list.reduce((sum, row) => sum + row.revenue, 0);
+    const on = list.filter(isOn).length;
+    const metaText = metaState === 'loading' ? ' · loading Meta status…' : metaState === 'ready' ? ` · ${on} on` : '';
+    el('cmpSub').innerHTML = numbers
+      ? `<b>${compact(list.length)}</b> campaigns${metaText} · Spend <b>${money(spend)}</b> · Ad revenue <b>${money(revenue)}</b> · Profit <b class="${revenue - spend >= 0 ? 'cmp-pos' : 'cmp-neg'}">${money(revenue - spend)}</b> · ROAS <b>${spend ? (revenue / spend * 100).toFixed(1) + '%' : '—'}</b>`
+      : 'Loading numbers for the selected period…';
+  }
+  function render() {
+    if (!el('campaigns').classList.contains('active')) return;
+    build();
+    filters();
+    shown = filtered();
+    summary(shown);
+    const note = [metaError, metaFailed.length ? `Meta did not answer for ${metaFailed.length} ad account${metaFailed.length === 1 ? '' : 's'} (${metaFailed.slice(0, 3).map(item => item.name || item.account).join(', ')}${metaFailed.length > 3 ? '…' : ''}).` : ''].filter(Boolean).join(' ');
+    el('cmpNote').hidden = !note;
+    el('cmpNote').textContent = note;
+    for (const th of el('cmpHead').querySelectorAll('th[data-sort]')) {
+      if (th.dataset.sort === sort.key) th.setAttribute('aria-sort', sort.dir < 0 ? 'descending' : 'ascending'); else th.removeAttribute('aria-sort');
+    }
+    for (const key of [...picked]) if (!shown.some(row => row.key === key && row.meta)) picked.delete(key);
+    body.innerHTML = !numbers ? '<tr><td colspan="11" class="no-data"><span class="spin">↻</span> Loading campaigns for the selected period…</td></tr>'
+      : shown.length ? shown.map(rowHtml).join('') : '<tr><td colspan="11" class="no-data">No campaigns match the selected filters.</td></tr>';
+    const pickable = shown.filter(row => row.meta);
+    el('cmpAll').checked = pickable.length > 0 && pickable.every(row => picked.has(row.key));
+    bulkBar();
+    body.querySelector('[data-budget-input]')?.focus();
+    lookupMissing();
+  }
+  function bulkBar() {
+    el('cmpBulk').hidden = !picked.size && !bulkRunning;
+    el('cmpBulkCount').textContent = picked.size + ' selected';
+    for (const button of el('cmpBulk').querySelectorAll('button')) button.disabled = bulkRunning;
+  }
+
+  // --- actions ----------------------------------------------------------------------------------------------
+  const rowByKey = key => rows.find(row => row.key === key);
+  function target(key, owner) {
+    const [type, id] = key.split(':');
+    const row = rowByKey(owner);
+    if (!row?.meta) return null;
+    const item = type === 'campaign' ? row.meta : row.meta.adsets.find(set => set.id === id);
+    return item && { type, id, item, row, account: row.meta.account, currency: row.meta.currency };
+  }
+  async function update(t, change) {
+    const result = await metaApi('update', {}, { account: t.account, type: t.type, id: t.id, requestId: crypto.randomUUID(), ...change });
+    const updated = result.updated;
+    if (change.action === 'status') {
+      t.item.status = updated?.status || change.status;
+      t.item.effective_status = updated?.effective_status || change.status;
+    } else if (change.budget) {
+      const field = Number(t.item.daily_budget) ? 'daily_budget' : 'lifetime_budget';
+      t.item[field] = String(updated?.[field] || change.budget);
+    }
+  }
+  async function toggle(key, owner) {
+    const t = target(key, owner);
+    if (!t || busyIds.has(key)) return;
+    const on = t.item.status === 'ACTIVE';
+    if (!confirm(`${on ? 'Turn off' : 'Turn on'} ${t.type === 'adset' ? 'ad set' : 'campaign'} “${t.item.name}”?${on ? '' : '\nIt can start spending right away.'}`)) return;
+    busyIds.add(key); render();
+    try {
+      await update(t, { action: 'status', status: on ? 'PAUSED' : 'ACTIVE', confirm: true });
+      say(`${t.item.name}: ${on ? 'off' : 'on'}`);
+    } catch (error) { alert(error.message); }
+    busyIds.delete(key); render();
+  }
+  async function saveBudget(key, owner, value) {
+    const t = target(key, owner);
+    if (!t) return;
+    const old = Number(t.item.daily_budget) || Number(t.item.lifetime_budget);
+    let amount;
+    try { amount = toMinor(value, t.currency); } catch (error) { return alert(error.message); }
+    if (amount === old) { editing = ''; return render(); }
+    if ((amount > old * 2 || amount < old / 2) && !confirm(`Change the budget of “${t.item.name}” from ${budgetText(old, t.currency)} to ${budgetText(amount, t.currency)}?`)) return;
+    editing = ''; busyIds.add(key); render();
+    try {
+      await update(t, { action: 'edit', budget: String(amount) });
+      say(`${t.item.name}: budget ${budgetText(amount, t.currency)}`);
+    } catch (error) { alert(error.message); }
+    busyIds.delete(key); render();
+  }
+  async function bulk(kind) {
+    if (kind === 'clear') { picked.clear(); return render(); }
+    const list = [...picked].map(rowByKey).filter(row => row?.meta);
+    if (!list.length) return;
+    let jobs = [];
+    if (kind === 'on' || kind === 'off') {
+      jobs = list.filter(row => ['ACTIVE', 'PAUSED'].includes(row.meta.status) && (row.meta.status === 'ACTIVE') === (kind === 'off'))
+        .map(row => ({ t: target('campaign:' + row.id, row.key), change: { action: 'status', status: kind === 'on' ? 'ACTIVE' : 'PAUSED', confirm: true } }));
+      if (!jobs.length) return say(`Nothing to turn ${kind}.`);
+      if (!confirm(`Turn ${kind} ${jobs.length} campaign${jobs.length === 1 ? '' : 's'}?`)) return;
+    } else {
+      const pct = Number(el('cmpBulkPct').value);
+      if (!Number.isFinite(pct) || !pct || pct <= -100 || pct > 500) return alert('Enter a budget change in percent, for example 20 or -30.');
+      for (const row of list) {
+        const meta = row.meta;
+        const items = Number(meta.daily_budget) || Number(meta.lifetime_budget) ? [['campaign', meta]] : meta.adsets.filter(set => (Number(set.daily_budget) || Number(set.lifetime_budget)) && set.status === 'ACTIVE').map(set => ['adset', set]);
+        for (const [type, item] of items) {
+          const old = Number(item.daily_budget) || Number(item.lifetime_budget);
+          const amount = Math.max(1, Math.round(old * (1 + pct / 100)));
+          jobs.push({ t: target(type + ':' + item.id, row.key), change: { action: 'edit', budget: String(amount) } });
+        }
+      }
+      if (!jobs.length) return say('No budgets to change.');
+      if (!confirm(`Change ${jobs.length} budget${jobs.length === 1 ? '' : 's'} by ${pct > 0 ? '+' : ''}${pct}%?`)) return;
+    }
+    bulkRunning = true;
+    let done = 0;
+    const failed = [];
+    const state = () => { el('cmpBulkState').textContent = `${done}/${jobs.length} done${failed.length ? ' · ' + failed.length + ' failed' : ''}`; };
+    bulkBar(); state();
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(3, jobs.length) }, async () => {
+      while (next < jobs.length) {
+        const job = jobs[next++];
+        try { await update(job.t, job.change); } catch (error) { failed.push(job.t.item.name + ': ' + error.message); }
+        done++; state();
+      }
+    }));
+    bulkRunning = false;
+    if (!failed.length) picked.clear();
+    render();
+    el('cmpBulkState').textContent = failed.length ? `${failed.length} failed: ${failed.slice(0, 2).join(' · ')}` : `Done: ${jobs.length} change${jobs.length === 1 ? '' : 's'}.`;
+    el('cmpBulk').hidden = false;
+  }
+
+  body.addEventListener('click', event => {
+    const t = event.target;
+    const expand = t.closest('[data-expand]');
+    if (expand) { const key = expand.dataset.expand; expanded.has(key) ? expanded.delete(key) : expanded.add(key); return render(); }
+    const toggleButton = t.closest('[data-toggle]');
+    if (toggleButton) return toggle(toggleButton.dataset.toggle, toggleButton.dataset.owner);
+    const budget = t.closest('[data-budget]');
+    if (budget) { editing = budget.dataset.budget; editOwner = budget.dataset.owner; return render(); }
+    if (t.closest('[data-budget-cancel]')) { editing = ''; return render(); }
+    if (t.closest('[data-budget-save]')) return saveBudget(editing, editOwner, body.querySelector('[data-budget-input]').value);
+    const dup = t.closest('[data-dup]');
+    if (dup) { const row = rowByKey(dup.dataset.dup); if (row?.meta) metaPanel.duplicate(row.meta.account, row.id); }
+  });
+  body.addEventListener('keydown', event => {
+    if (!event.target.matches('[data-budget-input]')) return;
+    if (event.key === 'Enter') { event.preventDefault(); saveBudget(editing, editOwner, event.target.value); }
+    if (event.key === 'Escape') { editing = ''; render(); }
+  });
+  body.addEventListener('change', event => {
+    const box = event.target.closest('[data-pick]');
+    if (!box) return;
+    box.checked ? picked.add(box.dataset.pick) : picked.delete(box.dataset.pick);
+    el('cmpAll').checked = shown.filter(row => row.meta).every(row => picked.has(row.key));
+    bulkBar();
+  });
+  el('cmpAll').onchange = event => {
+    for (const row of shown) if (row.meta) event.target.checked ? picked.add(row.key) : picked.delete(row.key);
+    render();
+  };
+  el('cmpBulk').addEventListener('click', event => { const b = event.target.closest('[data-bulk]'); if (b && !bulkRunning) bulk(b.dataset.bulk); });
+  el('cmpHead').addEventListener('click', event => {
+    const th = event.target.closest('th[data-sort]');
+    if (!th) return;
+    sort = sort.key === th.dataset.sort ? { key: sort.key, dir: -sort.dir } : { key: th.dataset.sort, dir: th.dataset.sort === 'cpi' ? 1 : -1 };
+    render();
+  });
+  for (const id of ['cmpApp', 'cmpOwner', 'cmpNet', 'cmpStatus']) el(id).onchange = render;
+  el('cmpSearch').oninput = render;
+  el('cmpRefresh').onclick = () => open(true);
+  el('cmpNew').onclick = () => metaPanel.create();
+  tablePager('cmpBody', { top: tr => tr.classList.contains('cmp-row') });
+
+  let metaLoadedAt = 0;
+  async function open(force = false) {
+    if (!sessionUser) return;
+    render();
+    const meta = force || metaState === 'error' || Date.now() - metaLoadedAt > 180000 ? (metaLoadedAt = Date.now(), loadMeta(force)) : null;
+    try { await loadNumbers(force); } catch (error) { say(error.message); }
+    render();
+    await meta;
+  }
+  return {
+    open,
+    // After a campaign is created or changed elsewhere, refetch the live list on the next open.
+    stale: () => { metaLoadedAt = 0; },
+    clear: () => { numbers = null; numbersKey = ''; metaInfo.clear(); asked.clear(); picked.clear(); expanded.clear(); metaState = 'idle'; metaLoadedAt = 0; }
+  };
+})();

@@ -476,6 +476,16 @@ function metaOverviewRow(item, account) {
     }))
   };
 }
+function metaIdRequests(found, byId) {
+  const groups = new Map();
+  for (const row of found) if (byId.has(row.account_id)) groups.set(row.account_id, [...new Set([...(groups.get(row.account_id) || []), String(row.campaign_id)])]);
+  const urls = [], owners = [];
+  for (const [account, list] of groups) for (let index = 0; index < list.length; index += 50) {
+    urls.push(`${account}/campaigns?fields=${encodeURIComponent(META_OVERVIEW_FIELDS)}&limit=50&filtering=${encodeURIComponent(JSON.stringify([{ field: 'id', operator: 'IN', value: list.slice(index, index + 50) }]))}`);
+    owners.push(byId.get(account));
+  }
+  return { urls, owners };
+}
 async function metaOverview(env, token, params) {
   const accounts = (await metaAllAccounts(token)).filter(account => Number(account.account_status) === 1);
   const byId = new Map(accounts.map(account => [account.id, account]));
@@ -485,13 +495,7 @@ async function metaOverview(env, token, params) {
     // from the Meta spend sync, then each account is asked for exactly those IDs.
     const found = env.DB ? await env.DB.prepare(`SELECT account_id, campaign_id FROM meta_spend_campaign WHERE campaign_id IN (${ids.map(() => '?').join(',')})`)
       .bind(...ids).all().then(result => result.results || []).catch(() => []) : [];
-    const groups = new Map();
-    for (const row of found) if (byId.has(row.account_id)) groups.set(row.account_id, [...(groups.get(row.account_id) || []), String(row.campaign_id)]);
-    const urls = [], owners = [];
-    for (const [account, list] of groups) for (let index = 0; index < list.length; index += 50) {
-      urls.push(`${account}/campaigns?fields=${encodeURIComponent(META_OVERVIEW_FIELDS)}&limit=50&filtering=${encodeURIComponent(JSON.stringify([{ field: 'id', operator: 'IN', value: list.slice(index, index + 50) }]))}`);
-      owners.push(byId.get(account));
-    }
+    const { urls, owners } = metaIdRequests(found, byId);
     const answers = await metaBatch(token, urls);
     const rows = answers.flatMap((answer, index) => (answer.data || []).map(item => metaOverviewRow(item, owners[index])));
     return { rows, missing: ids.filter(id => !rows.some(row => row.id === id)) };
@@ -499,13 +503,19 @@ async function metaOverview(env, token, params) {
   const fresh = params.get('fresh') === '1';
   return metaCached(await metaKeyed(token, 'overview'), 180000, async () => {
     const live = encodeURIComponent(JSON.stringify(META_LIVE_STATUSES));
-    const answers = await metaBatch(token, accounts.map(account => `${account.id}/campaigns?fields=${encodeURIComponent(META_OVERVIEW_FIELDS)}&limit=200&effective_status=${live}`));
-    const rows = [], failed = [];
+    // Campaigns made on the dashboard in the last 7 days are listed too: they start paused, and the UA
+    // turns them on from the Campaigns screen.
+    const recent = env.DB ? await env.DB.prepare("SELECT DISTINCT account_id, campaign_id FROM meta_activity WHERE action = 'create' AND created_at > ? AND campaign_id IS NOT NULL LIMIT 500")
+      .bind(Date.now() - 7 * 86400000).all().then(result => result.results || []).catch(() => []) : [];
+    const extra = metaIdRequests(recent, byId);
+    const answers = await metaBatch(token, [...accounts.map(account => `${account.id}/campaigns?fields=${encodeURIComponent(META_OVERVIEW_FIELDS)}&limit=200&effective_status=${live}`), ...extra.urls]);
+    const rows = new Map(), failed = [];
     answers.forEach((answer, index) => {
-      if (answer.error) failed.push({ account: accounts[index].id, name: accounts[index].name || '', error: answer.error });
-      else rows.push(...answer.data.map(item => metaOverviewRow(item, accounts[index])));
+      const account = index < accounts.length ? accounts[index] : extra.owners[index - accounts.length];
+      if (answer.error) { if (index < accounts.length) failed.push({ account: account.id, name: account.name || '', error: answer.error }); }
+      else for (const item of answer.data) rows.set(String(item.id), metaOverviewRow(item, account));
     });
-    return { rows, accounts: accounts.length, failed, generated_at: new Date().toISOString() };
+    return { rows: [...rows.values()], accounts: accounts.length, failed, generated_at: new Date().toISOString() };
   }, fresh);
 }
 // Everything needed to copy a campaign into the create form: the first ad set's setup and each ad's creative.
@@ -843,6 +853,7 @@ async function metaRoute(request, env, user) {
     if (method === 'POST' && path === 'create') {
       const result = await metaRunOnce(session, input.requestId, async () => {
         const outcome = await metaCreate(session, account, input);
+        metaOverviewCache.delete(await metaKeyed(token, 'overview'));
         if (outcome.created?.campaign) {
           await metaLog(env, user, {
             action: 'create', account, type: 'campaign', id: outcome.created.campaign, campaign: outcome.created.campaign,

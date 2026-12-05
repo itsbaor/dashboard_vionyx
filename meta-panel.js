@@ -195,7 +195,12 @@ const metaPanel = (() => {
       selectConnectionTab(next, true);
     };
   });
-  async function open() {
+  let opening = null;
+  function open() {
+    return opening ||= openNow().finally(() => { opening = null; });
+  }
+  async function openNow() {
+    loadLocales();
     try {
       const session = await api('session');
       connection(session);
@@ -533,6 +538,7 @@ const metaPanel = (() => {
       ['Schedule', [field('start').value || 'Starts when eligible', field('end').value].filter(Boolean).join(' → ').replaceAll('T', ' ')],
       ['Countries', (countries(field('countries').value).length ? countries(field('countries').value).join(', ') : 'Worldwide') + ' · exclude ' + (countries(field('excludedCountries').value).join(', ') || 'none')],
       ['Audience', `${field('ageMin').value}–${field('ageMax').value} · ${selected('gender')} · ${selected('advantageAudience')}`],
+      ['Languages', localeSummary()],
       ['Placements', field('placementMode').value === 'auto' ? 'Automatic' : [...field('placements').selectedOptions].map(option => option.textContent).join(', ')],
       ['Creatives / ads', field('media').value === 'existing' ? '1 existing creative' : (field('media').value === 'video' ? field('videoId').selectedOptions.length : field('imageHash').selectedOptions.length) + ' selected asset(s) → matching ads'],
       ['Initial status', 'Paused']
@@ -642,7 +648,31 @@ const metaPanel = (() => {
   get('status-filter').onchange = () => render();
   get('refresh').onclick = () => loadRows();
   get('new').onclick = () => showStudio(true, true);
-  get('manager-return').onclick = () => showStudio(false, true);
+  get('manager-return').onclick = () => goTo('campaigns');
+  // After creating: keep every field and start the next campaign from this one, or go back to the list.
+  get('again').onclick = () => {
+    get('created').hidden = true;
+    showStage(0);
+    field('name').focus();
+    field('name').select();
+  };
+  get('to-list').onclick = () => {
+    get('created').hidden = true;
+    form.reset();
+    stage = reached = 0;
+    conditionalFields();
+    goTo('campaigns');
+  };
+  form.addEventListener('input', () => { get('created').hidden = true; });
+  get('locale-search').oninput = () => {
+    const query = get('locale-search').value.trim().toLowerCase();
+    for (const label of get('locale-list').querySelectorAll('label')) label.hidden = Boolean(query) && !label.textContent.toLowerCase().includes(query);
+  };
+  get('locale-list').onchange = () => { get('locale-summary').textContent = localeSummary(); };
+  get('locale-clear').onclick = () => {
+    for (const box of get('locale-list').querySelectorAll('input')) box.checked = false;
+    get('locale-summary').textContent = localeSummary();
+  };
   get('stage-next').onclick = nextStage;
   get('stage-back').onclick = () => { message('', false, 'create-result'); showStage(stage - 1); };
   stepButtons.forEach(item => {
@@ -1028,6 +1058,8 @@ const metaPanel = (() => {
       input.imageHashes = data.getAll('imageHash');
       input.videoIds = data.getAll('videoId');
       input.thumbnailHash = data.get('thumbnailHash') || '';
+      input.creativeNames = input.media === 'existing' ? [] : mediaChosen().map(option => option.text);
+      input.locales = data.getAll('locales').map(Number);
       input.advantageAudience = input.advantageAudience === 'yes';
       input.start = iso(input.start);
       input.end = iso(input.end);
@@ -1037,13 +1069,11 @@ const metaPanel = (() => {
     write(async () => {
       const data = await api('create', {}, { ...input, account: account.id, requestId: crypto.randomUUID() });
       const adCount = data.adCount || data.created.ads?.length || 1;
-      message(`Created paused campaign ${data.created.campaign} with ${adCount} ad${adCount === 1 ? '' : 's'}.`);
-      form.reset();
-      stage = reached = 0;
-      conditionalFields();
-      showStudio(false, true);
-      trail = []; cursors = [''];
-      await Promise.all([loadRows(), loadAssets()]);
+      message('', false, 'create-result');
+      get('created-text').textContent = `✓ Đã tạo “${input.name}” (${data.created.campaign}) · ${adCount} ad · đang Paused, bật ở màn Campaigns.`;
+      get('created').hidden = false;
+      get('created').scrollIntoView({ block: 'nearest' });
+      if (typeof campaignsPanel !== 'undefined') campaignsPanel.stale();
     }, 'create-result');
   };
   edit.onsubmit = event => {
@@ -1080,6 +1110,140 @@ const metaPanel = (() => {
       await loadRows();
     }, 'edit-result');
   };
+  // --- languages (Meta ad locales), listed once per page load ---
+  let localesLoaded = false;
+  async function loadLocales() {
+    if (localesLoaded) return;
+    localesLoaded = true;
+    try {
+      const { rows: list } = await api('locales');
+      const common = /^(English|Spanish|Portuguese|French|German|Italian|Arabic|Indonesian|Thai|Vietnamese|Japanese|Korean|Chinese|Hindi|Turkish|Russian|Malay|Filipino|Tagalog)\b/;
+      const ordered = [...list.filter(item => /\(All\)/.test(item.name)), ...list.filter(item => !/\(All\)/.test(item.name) && common.test(item.name)), ...list.filter(item => !/\(All\)/.test(item.name) && !common.test(item.name))];
+      get('locale-list').replaceChildren(...ordered.map(item => {
+        const label = document.createElement('label');
+        const box = document.createElement('input');
+        box.type = 'checkbox'; box.name = 'locales'; box.value = String(item.key);
+        label.append(box, document.createTextNode(item.name));
+        return label;
+      }));
+    } catch (error) {
+      localesLoaded = false;
+      get('locale-list').replaceChildren(Object.assign(document.createElement('span'), { className: 'meta-note', textContent: 'Could not load languages: ' + error.message }));
+    }
+    get('locale-summary').textContent = localeSummary();
+  }
+  function localeSummary() {
+    const names = [...get('locale-list').querySelectorAll('input:checked')].map(box => box.parentElement.textContent);
+    return names.length ? names.join(', ') : 'All languages';
+  }
+  function setLocales(keys) {
+    const wanted = new Set((keys || []).map(String));
+    for (const box of get('locale-list').querySelectorAll('input')) box.checked = wanted.has(box.value);
+    get('locale-summary').textContent = localeSummary();
+  }
+  function goTo(view) {
+    document.querySelector(`.nav button[data-view="${view}"]`)?.click();
+  }
+  // Opens the create form (from the Campaigns screen).
+  async function create() {
+    goTo('meta-campaigns');
+    await open();
+    get('created').hidden = true;
+    showStudio(true, true);
+  }
+  // Copies an existing campaign into the create form: same account, app, goal, budget, audience, languages,
+  // page, copy and media (ads keep the source ad names). The UA edits what differs, then creates.
+  async function duplicate(account, id) {
+    goTo('meta-campaigns');
+    await open();
+    if (!accounts.some(item => item.id === account)) return message('The Meta token in use cannot reach ad account ' + account + '.', true);
+    showStudio(true, true);
+    get('created').hidden = true;
+    message('Copying the campaign…', false, 'create-result');
+    let source;
+    try { source = await api('source', { account, id }); } catch (error) { return message(error.message, true, 'create-result'); }
+    const { campaign, adset } = source;
+    const set = adset || {};
+    const targeting = set.targeting || {};
+    const promoted = set.promoted_object || {};
+    const videos = source.ads.filter(ad => ad.video_id), images = source.ads.filter(ad => !ad.video_id && ad.image_hash);
+    form.reset();
+    libPicked.clear();
+    field('media').value = videos.length ? 'video' : images.length ? 'image' : source.ads[0]?.creative ? 'existing' : 'image';
+    conditionalFields();
+    if (get('account').value !== account) {
+      get('account').value = account;
+      renderAccounts();
+      await setupAccount();
+    } else await loadAssets();
+    const put = (name, value) => { if (value !== undefined && value !== null && value !== '') field(name).value = String(value); };
+    const hasOption = (name, value) => [...field(name).options].some(option => option.value === String(value));
+    put('name', campaign.name);
+    put('appId', promoted.application_id);
+    put('storeUrl', promoted.object_store_url);
+    if (apps.some(app => app.id === String(promoted.application_id))) get('app-pick').value = String(promoted.application_id);
+    if (hasOption('goal', set.optimization_goal)) put('goal', set.optimization_goal);
+    if (promoted.custom_event_type && hasOption('event', promoted.custom_event_type)) put('event', promoted.custom_event_type);
+    const owner = Number(campaign.daily_budget) || Number(campaign.lifetime_budget) ? campaign : set;
+    put('budgetLevel', owner === campaign ? 'campaign' : 'adset');
+    put('budgetType', Number(owner.lifetime_budget) && !Number(owner.daily_budget) ? 'lifetime_budget' : 'daily_budget');
+    const amount = Number(owner.daily_budget) || Number(owner.lifetime_budget);
+    if (amount) put('budget', major(amount));
+    const strategy = campaign.bid_strategy || set.bid_strategy;
+    if (hasOption('bidStrategy', strategy)) put('bidStrategy', strategy);
+    if (Number(set.bid_amount)) put('bid', major(set.bid_amount));
+    if (set.bid_constraints?.roas_average_floor) put('targetRoas', set.bid_constraints.roas_average_floor / 10000);
+    field('countries').value = (targeting.geo_locations?.countries || []).join(', ');
+    field('excludedCountries').value = (targeting.excluded_geo_locations?.countries || []).join(', ');
+    put('ageMin', targeting.age_min);
+    put('ageMax', targeting.age_max);
+    field('gender').value = targeting.genders?.length === 1 ? String(targeting.genders[0]) : '';
+    field('advantageAudience').value = targeting.targeting_automation?.advantage_audience === 1 ? 'yes' : 'no';
+    const platforms = (targeting.publisher_platforms || []).filter(item => hasOption('placements', item));
+    field('placementMode').value = platforms.length ? 'manual' : 'auto';
+    for (const option of field('placements').options) option.selected = platforms.includes(option.value);
+    setLocales(targeting.locales);
+    for (const spec of set.attribution_spec || []) {
+      if (spec.event_type === 'CLICK_THROUGH' && hasOption('clickWindow', spec.window_days)) put('clickWindow', spec.window_days);
+      if (spec.event_type === 'VIEW_THROUGH' && hasOption('viewWindow', spec.window_days)) put('viewWindow', spec.window_days);
+    }
+    for (const option of field('categories').options) option.selected = (campaign.special_ad_categories || []).includes(option.value);
+    const first = source.ads.find(ad => ad.page_id) || source.ads[0] || {};
+    if (first.page_id) {
+      if (!hasOption('pageId', first.page_id)) field('pageId').add(new Option('Page ' + first.page_id, first.page_id));
+      put('pageId', first.page_id);
+    }
+    put('instagramId', first.instagram_id);
+    put('headline', first.headline);
+    put('message', first.message);
+    put('description', first.description);
+    const kind = field('media').value;
+    let skipped = 0;
+    if (kind === 'existing') {
+      if (!hasOption('creativeId', first.creative)) field('creativeId').add(new Option(first.name || first.creative, first.creative));
+      put('creativeId', first.creative);
+    } else {
+      for (const option of mediaSelect().options) option.selected = false;
+      const list = (kind === 'video' ? videos : images).slice(0, MEDIA_LIMIT);
+      skipped = (kind === 'video' ? videos : images).length - list.length + (kind === 'video' ? images.length : 0);
+      for (const ad of list) {
+        const value = kind === 'video' ? ad.video_id : ad.image_hash;
+        // The option text becomes the new ad's name, so the copy keeps the source ad names.
+        let option = [...mediaSelect().options].find(item => item.value === value);
+        if (!option) { option = new Option(ad.name, value); mediaSelect().add(option); }
+        option.text = ad.name || option.text;
+        option.selected = true;
+        if (kind === 'video') mediaInfo.set('video:' + value, { ...mediaInfo.get('video:' + value), ...(ad.thumb && { thumb: ad.thumb }), ready: true });
+      }
+      mediaSource = 'account';
+      localStorage.setItem('vionyx_media_source', mediaSource);
+    }
+    conditionalFields();
+    stage = 0;
+    reached = stages.length - 1;
+    showStage(0);
+    message(`Copied “${campaign.name}”. Change the name, countries or media, then create.${skipped ? ` ${skipped} ad${skipped === 1 ? ' was' : 's were'} not copied (only one media type, up to ${MEDIA_LIMIT}).` : ''}${!adset ? ' The source has no ad set: check the audience.' : ''}`, false, 'create-result');
+  }
   conditionalFields();
-  return { open, clear: () => { form.reset(); stage = reached = 0; get('connect').reset(); selectConnectionTab(connectionTabs[0]); conditionalFields(); connection({ connected: false }); } };
+  return { open, create, duplicate, clear: () => { form.reset(); stage = reached = 0; get('connect').reset(); selectConnectionTab(connectionTabs[0]); conditionalFields(); connection({ connected: false }); } };
 })();
