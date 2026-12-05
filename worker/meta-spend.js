@@ -117,7 +117,7 @@ function metaSpendRateOverrides(env) {
 async function metaSpendFetchFx() {
   for (const url of META_SPEND_FX_SOURCES) {
     try {
-      const response = await fetch(url, { headers: { accept: 'application/json' } });
+      const response = await fetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(5000) });
       if (!response.ok) continue;
       const usd = (await response.json())?.usd;
       if (!usd || typeof usd !== 'object') continue;
@@ -169,52 +169,129 @@ function normalizeAccountId(value) {
 }
 
 const metaSpendTokens = new Map();
+const META_SPEND_ACCOUNTS_RETRY_MS = 2 * 60 * 1000;
+const META_SPEND_ACCOUNT_SCHEMA = `CREATE TABLE IF NOT EXISTS meta_spend_account (
+    account_id TEXT PRIMARY KEY,
+    account_name TEXT,
+    account_tz TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    token_tag TEXT NOT NULL,
+    seen_at INTEGER NOT NULL
+  )`;
+
+/** Short hash naming which token reaches an account; the token itself is never stored. */
+async function metaTokenTag(token) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(token)));
+  return [...new Uint8Array(digest).slice(0, 8)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function metaAccountRow(account) {
+  return {
+    id: normalizeAccountId(account.id),
+    name: String(account.name || account.id),
+    timezone: String(account.timezone_name || ''),
+    currency: String(account.currency || 'USD').toUpperCase()
+  };
+}
+
+async function metaListAccounts(token, fields) {
+  const rows = [];
+  let after = '';
+  do {
+    const page = await metaEdge(token, 'me/adaccounts', fields, after);
+    rows.push(...page.rows);
+    after = page.next;
+  } while (after && rows.length < 500);
+  return rows;
+}
+
+/** The last account list that loaded, from D1: used when Meta refuses the listing (rate limit #80004). */
+async function metaSavedAccounts(env) {
+  if (!env.DB) return [];
+  try {
+    await env.DB.prepare(META_SPEND_ACCOUNT_SCHEMA).run();
+    const { results } = await env.DB.prepare('SELECT account_id, account_name, account_tz, currency, token_tag FROM meta_spend_account').all();
+    const saved = (results || []).map(r => ({ id: r.account_id, name: r.account_name || r.account_id, timezone: r.account_tz, currency: r.currency, tag: r.token_tag }));
+    // The accounts Meta spend was synced for are known too, without their token: offered as 'synced', used
+    // only when the main listing fails, and given the main token unless an extra token lists them.
+    await metaSpendSchema(env.DB);
+    const { results: synced } = await env.DB.prepare('SELECT account_id, account_name, account_tz, currency FROM meta_spend_sync WHERE account_tz IS NOT NULL').all();
+    return [...saved, ...(synced || []).map(r => ({ id: r.account_id, name: r.account_name || r.account_id, timezone: r.account_tz, currency: r.currency || 'USD', tag: 'synced' }))];
+  } catch {
+    return [];
+  }
+}
+
+async function metaSaveAccounts(env, lists) {
+  if (!env.DB || !lists.length) return;
+  try {
+    const db = env.DB, now = Date.now();
+    await db.prepare(META_SPEND_ACCOUNT_SCHEMA).run();
+    const statements = [];
+    for (const { tag, accounts } of lists) {
+      statements.push(db.prepare('DELETE FROM meta_spend_account WHERE token_tag = ?').bind(tag));
+      for (const a of accounts) statements.push(db.prepare('INSERT OR REPLACE INTO meta_spend_account (account_id, account_name, account_tz, currency, token_tag, seen_at) VALUES (?, ?, ?, ?, ?, ?)').bind(a.id, a.name, a.timezone, a.currency, tag, now));
+    }
+    await db.batch(statements);
+  } catch {}
+}
+
 async function metaSpendAccounts(env) {
   if (metaSpendAccountsCache && metaSpendAccountsCache.expiresAt > Date.now()) return metaSpendAccountsCache.accounts;
   const token = env.META_SPEND_TOKEN;
   const fields = 'id,name,timezone_name,currency,account_status';
   const configured = String(env.META_AD_ACCOUNT_IDS || '').split(',').map(normalizeAccountId).filter(Boolean);
-  let accounts = [];
-  if (configured.length) {
-    accounts = await Promise.all([...new Set(configured)].map(id => metaGraph(token, id, { params: { fields } })));
-  } else {
-    let after = '';
-    do {
-      const page = await metaEdge(token, 'me/adaccounts', fields, after);
-      accounts.push(...page.rows);
-      after = page.next;
-    } while (after && accounts.length < 500);
+  let saved = null;
+  const savedFor = async tag => (saved ||= await metaSavedAccounts(env)).filter(a => a.tag === tag);
+  const listed = [];
+  let fallback = false, mainSaved = false;
+  let accounts;
+  try {
+    const raw = configured.length
+      ? await Promise.all([...new Set(configured)].map(id => metaGraph(token, id, { params: { fields } })))
+      : await metaListAccounts(token, fields);
+    accounts = raw.map(metaAccountRow).filter(a => a.id && a.timezone);
+    listed.push({ tag: 'main', accounts });
+  } catch (error) {
+    // Meta rate-limits the account listing now and then. The list barely changes, so the last one that
+    // loaded (memory, then D1) keeps Meta spend working instead of dropping it for the whole report.
+    if (metaSpendAccountsCache) {
+      metaSpendAccountsCache.expiresAt = Date.now() + META_SPEND_ACCOUNTS_RETRY_MS;
+      return metaSpendAccountsCache.accounts;
+    }
+    accounts = (await savedFor('main')).map(({ tag, ...a }) => a);
+    if (!accounts.length && !(await savedFor('synced')).length) throw error;
+    mainSaved = true;
+    fallback = true;
   }
-  accounts = accounts
-    .filter(account => normalizeAccountId(account.id) && account.timezone_name)
-    .map(account => ({
-      id: normalizeAccountId(account.id),
-      name: String(account.name || account.id),
-      timezone: String(account.timezone_name),
-      currency: String(account.currency || 'USD').toUpperCase()
-    }));
   // Ad accounts of other Business Managers come with their own token (META_EXTRA_TOKENS); the token is kept
   // here, never on the account rows the API returns.
-  metaSpendTokens.clear();
+  const tokens = new Map();
   const seen = new Set(accounts.map(account => account.id));
   for (const extra of metaExtraTokens(env, token)) {
+    const tag = await metaTokenTag(extra);
+    let rows;
     try {
-      let after = '', rows = [];
-      do {
-        const page = await metaEdge(extra, 'me/adaccounts', fields, after);
-        rows.push(...page.rows);
-        after = page.next;
-      } while (after && rows.length < 500);
-      for (const account of rows) {
-        const id = normalizeAccountId(account.id);
-        if (!id || !account.timezone_name || seen.has(id)) continue;
-        seen.add(id);
-        metaSpendTokens.set(id, extra);
-        accounts.push({ id, name: String(account.name || account.id), timezone: String(account.timezone_name), currency: String(account.currency || 'USD').toUpperCase() });
-      }
-    } catch {}
+      rows = (await metaListAccounts(extra, fields)).map(metaAccountRow).filter(a => a.id && a.timezone);
+      listed.push({ tag, accounts: rows });
+    } catch {
+      rows = (await savedFor(tag)).map(({ tag: _, ...a }) => a);
+      if (rows.length) fallback = true;
+    }
+    for (const account of rows) {
+      if (seen.has(account.id)) continue;
+      seen.add(account.id);
+      tokens.set(account.id, extra);
+      accounts.push(account);
+    }
   }
-  metaSpendAccountsCache = { accounts, expiresAt: Date.now() + META_SPEND_ACCOUNTS_TTL_MS };
+  for (const { tag, ...account } of mainSaved ? saved.filter(a => a.tag === 'synced') : []) {
+    if (!seen.has(account.id)) { seen.add(account.id); accounts.push(account); }
+  }
+  metaSpendTokens.clear();
+  for (const [id, extra] of tokens) metaSpendTokens.set(id, extra);
+  await metaSaveAccounts(env, listed);
+  metaSpendAccountsCache = { accounts, expiresAt: Date.now() + (fallback ? META_SPEND_ACCOUNTS_RETRY_MS : META_SPEND_ACCOUNTS_TTL_MS) };
   return accounts;
 }
 
@@ -402,7 +479,7 @@ async function metaSpendLive(env, accounts, startMs, endMs, rates) {
   return { rows, warnings, failed, syncedAt: now };
 }
 
-async function metaSpendStored(env, ctx, accounts, startMs, endMs, rates) {
+async function metaSpendStored(env, ctx, accounts, startMs, endMs, rates, dayOffsetMinutes) {
   const db = env.DB;
   await metaSpendSchema(db);
   const now = Date.now();
@@ -435,7 +512,18 @@ async function metaSpendStored(env, ctx, accounts, startMs, endMs, rates) {
     if (ctx?.waitUntil) ctx.waitUntil(refresh);
     else await refresh;
   }
-  const { results } = await db.prepare(`SELECT account_id, campaign_id, campaign_name, hour_start, account_tz, currency,
+  // The reports only need spend per report day and campaign: with an offset the hours are summed in D1 (a
+  // row at the day's first hour), since 30 days of hours is ~270k rows, too many for the worker's memory.
+  // spend_usd stays null for the day when any of its hours had no exchange rate.
+  const { results } = Number.isFinite(dayOffsetMinutes)
+    ? await db.prepare(`SELECT account_id, campaign_id, MAX(campaign_name) AS campaign_name,
+        CAST((hour_start + ?1) / 86400 AS INTEGER) * 86400 - ?1 AS hour_start, MAX(account_tz) AS account_tz, MAX(currency) AS currency,
+        SUM(spend) AS spend, CASE WHEN COUNT(spend_usd) = COUNT(*) THEN SUM(spend_usd) END AS spend_usd,
+        SUM(impressions) AS impressions, SUM(clicks) AS clicks
+        FROM meta_spend_hourly WHERE hour_start >= ?2 AND hour_start < ?3
+        GROUP BY account_id, campaign_id, CAST((hour_start + ?1) / 86400 AS INTEGER)`)
+      .bind(Math.round(dayOffsetMinutes * 60), Math.floor(startMs / 1000), Math.floor(endMs / 1000)).all()
+    : await db.prepare(`SELECT account_id, campaign_id, campaign_name, hour_start, account_tz, currency,
       spend, spend_usd, impressions, clicks FROM meta_spend_hourly WHERE hour_start >= ? AND hour_start < ?`)
     .bind(Math.floor(startMs / 1000), Math.floor(endMs / 1000)).all();
   const knownIds = await db.prepare('SELECT account_id, campaign_id FROM meta_spend_campaign').all();
@@ -448,7 +536,7 @@ async function metaSpendStored(env, ctx, accounts, startMs, endMs, rates) {
  * Meta campaign spend bucketed by UTC hour for [startMs, endMs).
  * Uses D1 (binding DB) when bound, otherwise reads the Meta Insights API live with a short cache.
  */
-async function metaSpendHourly(env, ctx, startMs, endMs) {
+async function metaSpendHourly(env, ctx, startMs, endMs, dayOffsetMinutes) {
   if (!env.META_SPEND_TOKEN) return { status: 'not_configured', rows: [], accounts: [], known: [], warnings: [], failed: new Set() };
   let accounts;
   try {
@@ -459,7 +547,7 @@ async function metaSpendHourly(env, ctx, startMs, endMs) {
   }
   const rates = await metaSpendRates(env, accounts.map(a => a.currency));
   const result = env.DB
-    ? await metaSpendStored(env, ctx, accounts, startMs, endMs, rates)
+    ? await metaSpendStored(env, ctx, accounts, startMs, endMs, rates, dayOffsetMinutes)
     : await metaSpendLive(env, accounts, startMs, endMs, rates);
   const known = result.known || result.rows.map(row => ({ account_id: row.account_id, campaign_id: row.campaign_id }));
   const unpriced = accounts.filter(a => metaSpendToUsd(1, a.currency, rates) === null);
@@ -473,7 +561,12 @@ async function metaSpendHourly(env, ctx, startMs, endMs) {
  * Replaces Adjust's daily network cost of Meta campaigns with Meta hourly spend re-bucketed into the
  * report offset, so spend and Adjust revenue share the same calendar day.
  */
-function alignMetaSpend(rows, meta, offsetMinutes) {
+/**
+ * Puts Meta hourly spend on the Adjust rows of the same day and campaign. With `shared` ({labels, leftovers})
+ * the rows can come in day pieces: spend with no Adjust row in its piece is kept in `leftovers`, to be placed
+ * once every piece is seen (placeMetaLeftovers), since another piece may hold the campaign's row.
+ */
+function alignMetaSpend(rows, meta, offsetMinutes, shared = null) {
   const usable = meta.rows.filter(row => row.spend_usd !== null && row.spend_usd !== undefined && !meta.failed.has(row.account_id));
   const covered = new Set(meta.known.filter(item => !meta.failed.has(item.account_id)).map(item => String(item.campaign_id)));
   for (const row of meta.rows) if (row.spend_usd === null || row.spend_usd === undefined) covered.delete(String(row.campaign_id));
@@ -488,7 +581,7 @@ function alignMetaSpend(rows, meta, offsetMinutes) {
     item.clicks += Number(row.clicks || 0);
     spendByKey.set(key, item);
   }
-  const rowsByKey = new Map(), labelById = new Map();
+  const rowsByKey = new Map(), labelById = shared?.labels || new Map();
   for (const row of rows) {
     const id = campaignIdFromLabel(row.campaign);
     if (!id || !covered.has(id)) continue;
@@ -500,8 +593,8 @@ function alignMetaSpend(rows, meta, offsetMinutes) {
     if (!rowsByKey.has(key)) rowsByKey.set(key, []);
     rowsByKey.get(key).push(row);
   }
-  let replaced = 0, added = 0;
-  const excluded = new Map();
+  let replaced = 0;
+  const leftovers = shared?.leftovers || [];
   for (const [key, item] of spendByKey) {
     const targets = rowsByKey.get(key);
     if (targets?.length) {
@@ -513,6 +606,17 @@ function alignMetaSpend(rows, meta, offsetMinutes) {
       replaced++;
       continue;
     }
+    leftovers.push(item);
+  }
+  if (shared) return { replaced };
+  return { replaced, ...placeMetaLeftovers(rows, leftovers, labelById), covered_campaigns: covered.size };
+}
+
+/** Adds rows for Meta spend that had no Adjust row on its day; returns how many and the spend left out. */
+function placeMetaLeftovers(rows, items, labelById) {
+  let added = 0;
+  const excluded = new Map();
+  for (const item of items) {
     const template = labelById.get(item.campaign_id);
     // Adjust has no row for this campaign in the period (no attributed install). The app code in the campaign
     // name ("V34 Money…", "vio_v046_…") says which app paid for it; campaigns with no code are other people's
@@ -535,7 +639,14 @@ function alignMetaSpend(rows, meta, offsetMinutes) {
     });
     added++;
   }
-  return { replaced, added, covered_campaigns: covered.size, excluded: [...excluded.values()].sort((a, b) => b.spend - a.spend) };
+  return { added, excluded: [...excluded.values()].sort((a, b) => b.spend - a.spend) };
+}
+
+/** Campaigns whose Meta spend is used, as alignMetaSpend counts them. */
+function metaCoveredCount(meta) {
+  const covered = new Set(meta.known.filter(item => !meta.failed.has(item.account_id)).map(item => String(item.campaign_id)));
+  for (const row of meta.rows) if (row.spend_usd === null || row.spend_usd === undefined) covered.delete(String(row.campaign_id));
+  return covered.size;
 }
 
 function metaCampaignAppCode(name) {

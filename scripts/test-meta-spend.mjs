@@ -56,6 +56,7 @@ const ADJUST_GEO_ROWS = [
   { day: '2026-11-20', app: 'V019_drama', network: 'Organic', campaign: 'Organic', country_code: 'zz', country: 'Unknown', installs: '50', network_cost: '0', ad_revenue: '9', clicks: '0', impressions: '0' }
 ];
 
+let metaSlow = 0, metaListFail = false;
 let adjustQueries = [], cohortQueries = [], cohortDown = false, insightCalls = 0, fxCalls = 0, fxUp = true;
 globalThis.fetch = async resource => {
   const url = new URL(resource);
@@ -64,18 +65,23 @@ globalThis.fetch = async resource => {
     return fxUp ? Response.json({ date: '2026-11-20', usd: { vnd: 25000, eur: 0.9 } }) : new Response('down', { status: 503 });
   }
   if (url.hostname === 'automate.adjust.com') {
+    const [from, to] = String(url.searchParams.get('date_period') || '').split(':');
+    const inPeriod = row => !from || !row.day || (row.day >= from && row.day <= to);
     if (url.searchParams.get('metrics') === 'ad_revenue_d0') {
       cohortQueries.push(Object.fromEntries(url.searchParams));
       if (cohortDown) return new Response('{"detail":"bad metric"}', { status: 400 });
-      return Response.json({ rows: ADJUST_GEO_ROWS.map(row => ({ ...row, ad_revenue_d0: String(Number(row.ad_revenue || 0) / 2) })) });
+      return Response.json({ rows: ADJUST_GEO_ROWS.filter(inPeriod).map(row => ({ ...row, ad_revenue_d0: String(Number(row.ad_revenue || 0) / 2) })) });
     }
     adjustQueries.push(Object.fromEntries(url.searchParams));
     const source = url.searchParams.get('dimensions').includes('country_code') ? ADJUST_GEO_ROWS : ADJUST_ROWS;
-    return Response.json({ rows: source.map(row => ({ ...row })) });
+    return Response.json({ rows: source.filter(inPeriod).map(row => ({ ...row })) });
   }
   assert.equal(url.hostname, 'graph.facebook.com');
+  if (metaSlow) await new Promise(resolve => setTimeout(resolve, metaSlow));
   const path = url.pathname.replace(/^\/v\d+\.\d+\//, '');
-  if (path === 'me/adaccounts') return Response.json({ data: ACCOUNTS });
+  if (path === 'me/adaccounts') return metaListFail
+    ? Response.json({ error: { message: 'Too many calls to this ad account', code: 80004, error_subcode: 2446079 } }, { status: 400 })
+    : Response.json({ data: ACCOUNTS });
   const [account, edge] = path.split('/');
   if (edge === 'insights') {
     insightCalls++;
@@ -270,6 +276,30 @@ const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9,
 }
 
 {
+  // Meta rate-limits the account listing (#80004): the list saved in D1 keeps Meta spend in the report.
+  const db = d1();
+  const env = { ...baseEnv, DB: db };
+  const first = await loadWorker();
+  const cookie = await session(first, env);
+  const ok = await uaDate(first, env, cookie, '2026-11-20', '+07:00', { waitUntil() {} });
+  assert.equal(ok.spend_alignment.source, 'stored');
+  assert.ok(db.raw.prepare('SELECT COUNT(*) AS n FROM meta_spend_account').get().n > 0, 'account list is saved');
+  metaListFail = true;
+  try {
+    const later = await loadWorker();
+    const limited = await uaDate(later, env, await session(later, env), '2026-11-20', '+07:00', { waitUntil() {} });
+    assert.equal(limited.spend_alignment.source, 'stored');
+    near(byId(limited, '111111').spend, 10);
+    db.raw.prepare('DELETE FROM meta_spend_account').run();
+    const fresh = await loadWorker();
+    const fromSync = await uaDate(fresh, env, await session(fresh, env), '2026-11-20', '+07:00', { waitUntil() {} });
+    assert.equal(fromSync.spend_alignment.source, 'stored');
+    near(byId(fromSync, '111111').spend, 10);
+  } finally { metaListFail = false; }
+  console.log('account listing rate-limited: the saved list (or the synced accounts) keeps Meta spend');
+}
+
+{
   const worker = await loadWorker();
   const env = { ...baseEnv, META_SPEND_TOKEN: '' };
   const cookie = await session(worker, env);
@@ -318,8 +348,15 @@ const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9,
   assert.equal(adjustQueries.at(-1).date_period, '2026-11-20:2026-11-20');
   assert.deepEqual(ranged.geo.rows, geo.rows);
   assert.equal(ranged.geo.end, '2026-11-20');
-  await worker.fetch(new Request(`${origin}/api/ua-geo?period=custom&start=2026-11-14&end=2026-11-20&utc_offset=%2B07:00`, { headers: { cookie } }), env);
-  assert.equal(adjustQueries.at(-1).date_period, '2026-11-14:2026-11-20');
+  // A long range is asked one day at a time (one big call runs the worker out of memory) and adds up the same.
+  const before = adjustQueries.length;
+  const week = await (await worker.fetch(new Request(`${origin}/api/ua-geo?period=custom&start=2026-11-14&end=2026-11-20&utc_offset=%2B07:00`, { headers: { cookie } }), env)).json();
+  assert.deepEqual(adjustQueries.slice(before).map(q => q.date_period).sort(), ['14', '15', '16', '17', '18', '19', '20'].map(d => `2026-11-${d}:2026-11-${d}`));
+  const sum = (g, col) => g.rows.reduce((s, r) => s + r[g.columns.indexOf(col)], 0);
+  for (const col of ['installs', 'ad_revenue', 'rev_d0']) close(sum(week.geo, col), sum(geo, col));
+  assert.ok(sum(week.geo, 'spend') >= sum(geo, 'spend'), 'Meta spend of the other days is added, not lost');
+  assert.equal(new Set(week.geo.rows.map(r => r.slice(0, 4).join('|'))).size, week.geo.rows.length, 'pieces are merged into one row per key');
+  assert.equal(week.geo.start, '2026-11-14');
   assert.equal((await worker.fetch(new Request(`${origin}/api/ua-geo?period=custom&start=2026-11-21&end=2026-11-20`, { headers: { cookie } }), env)).status, 400);
   // Rev D0 comes from a second (cohort) Adjust call with the same rows; if it fails the report still loads.
   assert.equal(cohortQueries.at(-1).cohort_maturity, 'immature');
@@ -334,6 +371,18 @@ const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9,
   assert.ok(down.geo.rows.length > 0);
   const anonymous = await worker.fetch(new Request(`${origin}/api/ua-geo?date=2026-11-20`), env);
   assert.equal(anonymous.status, 401);
+  // Meta slow to answer (history to fetch, rate limit): the report does not wait past META_SPEND_WAIT_MS.
+  // It answers with Adjust spend and says so; the Meta sync carries on through waitUntil.
+  metaSlow = 400;
+  const later = [], slowCtx = { waitUntil: promise => later.push(promise) };
+  const began = Date.now();
+  const slow = await (await worker.fetch(new Request(`${origin}/api/ua-geo?period=custom&start=2026-11-20&end=2026-11-21&utc_offset=%2B07:00`, { headers: { cookie } }), { ...env, META_SPEND_WAIT_MS: '60' }, slowCtx)).json();
+  assert.ok(Date.now() - began < 1500, 'report waited for Meta: ' + (Date.now() - began) + ' ms');
+  assert.equal(slow.geo.spend_alignment.source, 'unavailable');
+  assert.match(slow.geo.spend_alignment.warnings.join(' '), /still syncing/);
+  assert.ok(slow.geo.rows.length > 0 && later.length > 0);
+  await Promise.allSettled(later);
+  metaSlow = 0;
   console.log('country report: Meta spend split by Adjust cost share per country, totals match');
 }
 
