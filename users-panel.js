@@ -1,6 +1,6 @@
 const usersPanel = (() => {
   const get = id => document.getElementById('users-' + id);
-  const actionNames = { create: 'Tạo camp', edit: 'Sửa', turn_on: 'Bật', turn_off: 'Tắt' };
+  const actionNames = { create: 'Create campaign', edit: 'Edit', turn_on: 'Turn on', turn_off: 'Turn off' };
   const typeNames = { campaign: 'Campaign', adset: 'Ad set', ad: 'Ad' };
   let users = [];
   let busy = false;
@@ -74,35 +74,35 @@ const usersPanel = (() => {
       const active = Boolean(Number(user.active));
       state.className = 'users-state';
       state.dataset.active = String(active);
-      state.textContent = active ? 'Đang hoạt động' : 'Đã khoá';
+      state.textContent = active ? 'Active' : 'Locked';
       cell(row, state);
       cell(row, time(user.last_login_at));
       const actions = document.createElement('div');
       actions.className = 'meta-buttons';
       actions.append(
-        button('Đặt lại mật khẩu', () => {
-          if (!window.confirm('Tạo mật khẩu mới cho ' + user.username + '? Mật khẩu cũ sẽ không dùng được nữa.')) return;
+        button('Reset password', () => {
+          if (!window.confirm('Generate a new password for ' + user.username + '? The old one will stop working.')) return;
           run(async () => {
             const result = await request('/api/users', { action: 'reset', username: user.username });
             showSecret(result.username, result.password);
-            message('Đã đặt lại mật khẩu cho ' + result.username + '.');
+            message('Password reset for ' + result.username + '.');
           });
         }),
-        button(active ? 'Khoá' : 'Mở khoá', () => {
-          if (active && !window.confirm('Khoá ' + user.username + '? Người này sẽ bị đăng xuất trong vòng 30 giây.')) return;
+        button(active ? 'Lock' : 'Unlock', () => {
+          if (active && !window.confirm('Lock ' + user.username + '? They will be signed out within 30 seconds.')) return;
           run(async () => {
             await request('/api/users', { action: 'active', username: user.username, active: !active });
-            message((active ? 'Đã khoá ' : 'Đã mở khoá ') + user.username + '.');
+            message((active ? 'Locked ' : 'Unlocked ') + user.username + '.');
             await loadUsers();
           });
         })
       );
       cell(row, actions);
     }
-    if (!users.length) emptyRow(body, 5, 'Chưa có tài khoản UA nào.');
+    if (!users.length) emptyRow(body, 5, 'No UA accounts yet.');
     const filter = get('activity-filter');
     const selected = filter.value;
-    filter.replaceChildren(new Option('Tất cả', ''), ...users.map(user => new Option(user.name + ' (' + user.username + ')', user.username)));
+    filter.replaceChildren(new Option('All', ''), ...users.map(user => new Option(user.name + ' (' + user.username + ')', user.username)));
     filter.value = users.some(user => user.username === selected) ? selected : '';
   }
   async function loadUsers() {
@@ -111,13 +111,13 @@ const usersPanel = (() => {
   }
   function detailText(row) {
     const detail = row.detail || {};
-    if (row.action === 'create') return [detail.name, detail.ads ? detail.ads + ' ad' : '', detail.error ? 'Lỗi: ' + detail.error : ''].filter(Boolean).join(' · ');
+    if (row.action === 'create') return [detail.name, detail.ads ? detail.ads + ' ad' : '', detail.error ? 'Error: ' + detail.error : ''].filter(Boolean).join(' · ');
     if (row.action === 'edit') return (detail.fields || []).join(', ');
     return detail.status || '';
   }
   async function loadActivity() {
     const body = get('activity-rows');
-    message('Đang tải…', false, 'activity-feedback');
+    message('Loading…', false, 'activity-feedback');
     try {
       const username = get('activity-filter').value;
       const data = await request('/api/meta-activity?' + new URLSearchParams({ limit: '200', ...(username && { username }) }));
@@ -133,7 +133,7 @@ const usersPanel = (() => {
           + (item.campaign_id && item.campaign_id !== item.object_id ? ' · campaign ' + item.campaign_id : ''));
         cell(row, detailText(item));
       }
-      if (!body.rows.length) emptyRow(body, 6, 'Chưa có thao tác nào.');
+      if (!body.rows.length) emptyRow(body, 6, 'No activity yet.');
       message('', false, 'activity-feedback');
     } catch (error) {
       message(error.message, true, 'activity-feedback');
@@ -146,16 +146,16 @@ const usersPanel = (() => {
       const result = await request('/api/users', { action: 'create', username: data.username.trim().toLowerCase(), name: data.name });
       get('create').reset();
       showSecret(result.username, result.password);
-      message('Đã tạo tài khoản ' + result.username + '.');
+      message('Created account ' + result.username + '.');
       await loadUsers();
     });
   };
   get('secret-copy').onclick = async () => {
     try {
       await navigator.clipboard.writeText(get('secret-value').textContent);
-      message('Đã copy mật khẩu.');
+      message('Password copied.');
     } catch {
-      message('Không copy được, hãy bôi đen mật khẩu để copy.', true);
+      message("Couldn't copy. Select the password and copy it manually.", true);
     }
   };
   get('secret-hide').onclick = hideSecret;

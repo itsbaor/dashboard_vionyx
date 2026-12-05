@@ -43,10 +43,10 @@ async function readMeta(request, env) {
 }
 
 const META_THROTTLE_HINTS = {
-  4: 'Meta (#4): app Meta dùng để tạo token đã chạm giới hạn số lần gọi API trong giờ, tính chung cho mọi người dùng app đó. Đợi khoảng 1 giờ rồi thử lại, hoặc tạo token mới và ở mục Meta App chọn app riêng của công ty, không dùng app mặc định "Graph API Explorer".',
-  17: 'Meta (#17): tài khoản Meta này đang gọi API quá nhiều. Đợi vài phút rồi thử lại.',
-  32: 'Meta (#32): Page này đang bị Meta giới hạn số lần gọi API. Đợi vài phút rồi thử lại.',
-  613: 'Meta (#613): đang gọi API quá nhanh. Đợi vài phút rồi thử lại.'
+  4: `Meta (#4): the Meta app behind this token hit its hourly API limit, which is shared by everyone using that app. Wait about an hour and try again, or create a new token with your company's own app selected under Meta App instead of the default "Graph API Explorer".`,
+  17: 'Meta (#17): this Meta account is making too many API calls. Wait a few minutes and try again.',
+  32: 'Meta (#32): Meta is rate-limiting API calls for this Page. Wait a few minutes and try again.',
+  613: 'Meta (#613): API calls are coming in too fast. Wait a few minutes and try again.'
 };
 
 // Meta reports how much of each rate limit is used in response headers. They say which access tier the app
@@ -122,7 +122,7 @@ function metaAppPublic() {
 }
 function metaThrottle(message, usage) {
   const wait = Math.max(usage?.regain_seconds || 0, usage?.reset_seconds || 0);
-  const error = metaError(message + (wait ? ` Meta cho chạy lại sau khoảng ${Math.ceil(wait / 60)} phút.` : ''), 429);
+  const error = metaError(message + (wait ? ` Meta allows retries again in about ${Math.ceil(wait / 60)} min.` : ''), 429);
   error.retryAfter = Math.min(3600, Math.max(30, wait || 60));
   return error;
 }
@@ -159,7 +159,7 @@ async function metaGraph(token, path, { params = {}, body, timeout = 15000 } = {
     const message = String(error.message || '').replaceAll(token, '[redacted]').slice(0, 300);
     console.warn('Meta error', JSON.stringify({ path: url.pathname, http: response.status, code: error.code, subcode: error.error_subcode, type: error.type, message }));
     await metaLogError({ path: url.pathname.replace(/^\/v[\d.]+\//, '') + (body?.file_url ? ' (file_url)' : body?.upload_phase ? ` (${body.upload_phase})` : ''), code: error.code, subcode: error.error_subcode, message, usage });
-    const throttled = META_THROTTLE_HINTS[error.code] || (error.code === 80004 && 'Meta (#80004): ad account đang bị giới hạn số lần gọi API. Đợi vài phút rồi thử lại.');
+    const throttled = META_THROTTLE_HINTS[error.code] || (error.code === 80004 && 'Meta (#80004): this ad account is being rate-limited. Wait a few minutes and try again.');
     if (throttled) throw metaThrottle(throttled, usage);
     const detail = String(error.error_user_msg || error.message || 'Meta rejected this request.')
       .replaceAll(token, '[redacted]').slice(0, 450);

@@ -16,24 +16,24 @@
 </style>
 <section class="view" id="users">
   <section class="card meta-card">
-    <div class="meta-top"><h2>Danh sách tài khoản</h2></div>
-    <p class="meta-note">Mỗi UA đăng nhập dashboard bằng username riêng. Mật khẩu chỉ hiện một lần khi tạo hoặc đặt lại, hãy gửi riêng cho từng người.</p>
+    <div class="meta-top"><h2>Accounts</h2></div>
+    <p class="meta-note">Each UA signs in to the dashboard with their own username. Passwords are shown only once, on creation or reset; send each one privately.</p>
     <p id="users-feedback" class="meta-status" role="status"></p>
     <div id="users-secret" class="users-secret" role="status" hidden>
-      <span>Mật khẩu của <b id="users-secret-user"></b>:</span><code id="users-secret-value"></code>
+      <span>Password for <b id="users-secret-user"></b>:</span><code id="users-secret-value"></code>
       <button class="btn" type="button" id="users-secret-copy">Copy</button>
-      <button class="btn" type="button" id="users-secret-hide">Ẩn</button>
+      <button class="btn" type="button" id="users-secret-hide">Hide</button>
     </div>
     <form id="users-create" class="meta-grid users-create">
       <label>Username<input name="username" required maxlength="32" placeholder="ducanh" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-      <label>Tên hiển thị<input name="name" required maxlength="80" placeholder="Đức Anh" autocomplete="off"></label>
-      <div class="meta-buttons"><button class="btn primary" type="submit">Tạo tài khoản</button></div>
+      <label>Display name<input name="name" required maxlength="80" placeholder="Đức Anh" autocomplete="off"></label>
+      <div class="meta-buttons"><button class="btn primary" type="submit">Create account</button></div>
     </form>
-    <div class="meta-table"><table role="table" aria-label="UA accounts"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Username</th><th role="columnheader" scope="col">Tên</th><th role="columnheader" scope="col">Trạng thái</th><th role="columnheader" scope="col">Đăng nhập gần nhất</th><th role="columnheader" scope="col">Thao tác</th></tr></thead><tbody id="users-rows" role="rowgroup"></tbody></table></div>
+    <div class="meta-table"><table role="table" aria-label="UA accounts"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Username</th><th role="columnheader" scope="col">Name</th><th role="columnheader" scope="col">Status</th><th role="columnheader" scope="col">Last sign-in</th><th role="columnheader" scope="col">Actions</th></tr></thead><tbody id="users-rows" role="rowgroup"></tbody></table></div>
   </section>
   <section class="card meta-card">
-    <div class="users-activity-head"><h2>Lịch sử thao tác Meta</h2><div class="meta-buttons"><select id="users-activity-filter" aria-label="Lọc theo người"><option value="">Tất cả</option></select><button class="btn" type="button" id="users-activity-refresh">Tải lại</button></div></div>
+    <div class="users-activity-head"><h2>Meta activity log</h2><div class="meta-buttons"><select id="users-activity-filter" aria-label="Filter by user"><option value="">All</option></select><button class="btn" type="button" id="users-activity-refresh">Refresh</button></div></div>
     <p id="users-activity-feedback" class="meta-status" role="status"></p>
-    <div class="meta-table"><table role="table" aria-label="Meta activity"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Thời gian</th><th role="columnheader" scope="col">Người</th><th role="columnheader" scope="col">Thao tác</th><th role="columnheader" scope="col">Tài khoản QC</th><th role="columnheader" scope="col">Đối tượng</th><th role="columnheader" scope="col">Chi tiết</th></tr></thead><tbody id="users-activity-rows" role="rowgroup"></tbody></table></div>
+    <div class="meta-table"><table role="table" aria-label="Meta activity"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Time</th><th role="columnheader" scope="col">User</th><th role="columnheader" scope="col">Action</th><th role="columnheader" scope="col">Ad account</th><th role="columnheader" scope="col">Object</th><th role="columnheader" scope="col">Details</th></tr></thead><tbody id="users-activity-rows" role="rowgroup"></tbody></table></div>
   </section>
 </section>

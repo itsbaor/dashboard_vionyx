@@ -7,7 +7,7 @@ dist_root="$project_root/dist"
 rm -rf "$dist_root"
 mkdir -p "$dist_root/server" "$dist_root/.openai"
 python3 - "$project_root" "$dist_root" <<'PYBUILD'
-import base64, pathlib, sys
+import base64, json, pathlib, sys
 root, dist = map(pathlib.Path, sys.argv[1:])
 source = (root / "worker/index.js").read_text()
 page = (root / "index.html").read_text()
@@ -22,10 +22,15 @@ for marker, path in (
     ("/* VIONYX_MEDIA_SCRIPT */", "media-panel.js"),
     ("<!-- VIONYX_USERS_PANEL -->", "users-panel.html"),
     ("/* VIONYX_USERS_SCRIPT */", "users-panel.js"),
+    ("/* VIONYX_I18N_SCRIPT */", "i18n.js"),
 ):
     if page.count(marker) != 1:
         raise SystemExit(f"Expected exactly one {marker} marker in dashboard HTML")
     page = page.replace(marker, (root / path).read_text())
+dict_marker = "/* VIONYX_I18N_DICT */[]"
+if page.count(dict_marker) != 1:
+    raise SystemExit("Expected exactly one i18n dictionary marker")
+page = page.replace(dict_marker, json.dumps(json.loads((root / "i18n-vi.json").read_text(encoding="utf-8")), ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/"))
 for worker_marker, path in (
     ("/* VIONYX_META_WORKER */", "worker/meta-campaigns.js"),
     ("/* VIONYX_META_SPEND */", "worker/meta-spend.js"),

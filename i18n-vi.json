@@ -1,0 +1,2314 @@
+[
+{
+"en": "Secure workspace",
+"vi": "Không gian làm việc bảo mật"
+},
+{
+"en": "Welcome back",
+"vi": "Chào mừng trở lại"
+},
+{
+"en": "Sign in with your Vionyx account to access performance and monetization data.",
+"vi": "Đăng nhập bằng tài khoản Vionyx để xem dữ liệu hiệu quả và doanh thu."
+},
+{
+"en": "Username or email",
+"vi": "Tên đăng nhập hoặc email"
+},
+{
+"en": "Password",
+"vi": "Mật khẩu"
+},
+{
+"en": "Sign in securely",
+"vi": "Đăng nhập"
+},
+{
+"en": "Protected Vionyx workspace",
+"vi": "Không gian Vionyx được bảo vệ"
+},
+{
+"en": "Sign in to Vionyx",
+"vi": "Đăng nhập Vionyx"
+},
+{
+"en": "Enter your password",
+"vi": "Nhập mật khẩu"
+},
+{
+"en": "Sign out",
+"vi": "Đăng xuất"
+},
+{
+"en": "WORKSPACE",
+"vi": "KHÔNG GIAN LÀM VIỆC"
+},
+{
+"en": "Overview",
+"vi": "Tổng quan"
+},
+{
+"en": "UA Tracking",
+"vi": "Theo dõi UA"
+},
+{
+"en": "Campaigns",
+"vi": "Camp"
+},
+{
+"en": "Camps",
+"vi": "Camp"
+},
+{
+"en": "Admin",
+"vi": "Quản trị"
+},
+{
+"en": "Meta Campaigns",
+"vi": "Camp Meta"
+},
+{
+"en": "Media library",
+"vi": "Thư viện media"
+},
+{
+"en": "UA accounts",
+"vi": "Tài khoản UA"
+},
+{
+"en": "Users",
+"vi": "Tài khoản"
+},
+{
+"en": "Team member",
+"vi": "Thành viên"
+},
+{
+"en": "Administrator access",
+"vi": "Quản trị viên"
+},
+{
+"en": "Workspace  /",
+"vi": "Không gian  /"
+},
+{
+"en": "Workspace /",
+"vi": "Không gian /"
+},
+{
+"en": "Collapse sidebar",
+"vi": "Thu gọn thanh bên"
+},
+{
+"en": "Expand sidebar",
+"vi": "Mở rộng thanh bên"
+},
+{
+"en": "Language",
+"vi": "Ngôn ngữ"
+},
+{
+"en": "Loading data connections",
+"vi": "Đang tải kết nối dữ liệu"
+},
+{
+"en": "Business overview",
+"vi": "Tổng quan kinh doanh"
+},
+{
+"en": "UA performance",
+"vi": "Hiệu quả UA"
+},
+{
+"en": "App portfolio performance",
+"vi": "Hiệu quả danh mục app"
+},
+{
+"en": "New campaign",
+"vi": "Tạo camp mới"
+},
+{
+"en": "AdMob · Mediation report",
+"vi": "AdMob · Báo cáo mediation"
+},
+{
+"en": "UA profit/loss · AdMob revenue minus Adjust spend for apps with data in the selected period.",
+"vi": "Lãi/lỗ theo UA · doanh thu AdMob trừ chi phí Adjust của các app có dữ liệu trong kỳ chọn."
+},
+{
+"en": "Profit/loss by UA and app · AdMob revenue reconciled against Adjust spend.",
+"vi": "Lãi/lỗ theo UA và app · đối soát doanh thu AdMob với chi phí Adjust."
+},
+{
+"en": "Attribution analysis by app, network, and campaign from Adjust.",
+"vi": "Phân tích attribution theo app, network và camp từ Adjust."
+},
+{
+"en": "AdMob revenue, UA spend, and ad health.",
+"vi": "Doanh thu AdMob, chi phí UA và sức khỏe quảng cáo."
+},
+{
+"en": "Earnings, eCPM and fill by app, ad unit, country and ad source. Filters run on AdMob itself.",
+"vi": "Doanh thu, eCPM và fill rate theo app, ad unit, quốc gia và ad source. Bộ lọc chạy trực tiếp trên AdMob."
+},
+{
+"en": "Upload videos and images once, then push them to any ad account. Originals are deleted after 48 hours: copies already on ad accounts stay, files never pushed are gone.",
+"vi": "Up video và ảnh một lần, đẩy sang bao nhiêu ad account cũng được. File gốc bị xóa sau 48 giờ: bản đã đẩy lên ad account vẫn còn, file chưa đẩy đi đâu sẽ mất."
+},
+{
+"en": "UA sign-in accounts and their history of Meta actions.",
+"vi": "Tài khoản đăng nhập của UA và lịch sử thao tác trên Meta."
+},
+{
+"en": "Every campaign in every ad account · numbers for the selected period · turn on/off, edit budgets and duplicate from the table.",
+"vi": "Mọi camp của mọi tài khoản · số theo kỳ chọn · bật/tắt, budget, duplicate ngay trên bảng."
+},
+{
+"en": "Build Meta campaigns for Android apps. New campaigns start Paused.",
+"vi": "Tạo camp Meta cho app Android. Tạo xong camp ở trạng thái Paused."
+},
+{
+"en": "Syncing…",
+"vi": "Đang đồng bộ…"
+},
+{
+"en": "Last 7 days",
+"vi": "7 ngày qua"
+},
+{
+"en": "Today",
+"vi": "Hôm nay"
+},
+{
+"en": "Today’s data",
+"vi": "Dữ liệu hôm nay"
+},
+{
+"en": "Yesterday",
+"vi": "Hôm qua"
+},
+{
+"en": "Completed day",
+"vi": "Ngày đã chốt"
+},
+{
+"en": "Recent trend",
+"vi": "Xu hướng gần đây"
+},
+{
+"en": "Last 30 days",
+"vi": "30 ngày qua"
+},
+{
+"en": "Long-term overview",
+"vi": "Tổng quan dài hạn"
+},
+{
+"en": "Custom range",
+"vi": "Tùy chọn"
+},
+{
+"en": "Choose dates to compare",
+"vi": "Chọn khoảng ngày"
+},
+{
+"en": "Start date",
+"vi": "Ngày bắt đầu"
+},
+{
+"en": "to",
+"vi": "đến"
+},
+{
+"en": "End date",
+"vi": "Ngày kết thúc"
+},
+{
+"en": "Apply date range",
+"vi": "Áp dụng"
+},
+{
+"en": "Select date range",
+"vi": "Chọn khoảng ngày"
+},
+{
+"en": "Report time zone",
+"vi": "Múi giờ báo cáo"
+},
+{
+"en": "Day boundaries for Adjust revenue and Meta spend",
+"vi": "Mốc ngày cho doanh thu Adjust và chi phí Meta"
+},
+{
+"en": "UTC+7 · Vietnam",
+"vi": "UTC+7 · Việt Nam"
+},
+{
+"en": "Refresh",
+"vi": "Làm mới"
+},
+{
+"en": "Refreshing",
+"vi": "Đang làm mới"
+},
+{
+"en": "Export CSV",
+"vi": "Xuất CSV"
+},
+{
+"en": "Admin · AdMob and Adjust",
+"vi": "Quản trị · AdMob và Adjust"
+},
+{
+"en": "AdMob revenue",
+"vi": "Doanh thu AdMob"
+},
+{
+"en": "Tracked UA spend",
+"vi": "Chi phí UA được theo dõi"
+},
+{
+"en": "Adjust · migrated apps",
+"vi": "Adjust · app đã chuyển"
+},
+{
+"en": "Reconciled gross profit",
+"vi": "Lợi nhuận gộp đã đối soát"
+},
+{
+"en": "Only apps matched across both sources are included",
+"vi": "Chỉ tính app khớp ở cả hai nguồn"
+},
+{
+"en": "Apps with AdMob data",
+"vi": "App có dữ liệu AdMob"
+},
+{
+"en": "Reconciling with Adjust apps",
+"vi": "Đang đối soát với app Adjust"
+},
+{
+"en": "Daily ad revenue",
+"vi": "Doanh thu quảng cáo theo ngày"
+},
+{
+"en": "AdMob · revenue date · USD",
+"vi": "AdMob · ngày doanh thu · USD"
+},
+{
+"en": "AdMob live",
+"vi": "AdMob trực tiếp"
+},
+{
+"en": "Total revenue",
+"vi": "Tổng doanh thu"
+},
+{
+"en": "Daily average",
+"vi": "Trung bình ngày"
+},
+{
+"en": "Best day",
+"vi": "Ngày cao nhất"
+},
+{
+"en": "Loading data…",
+"vi": "Đang tải dữ liệu…"
+},
+{
+"en": "Daily data · USD",
+"vi": "Dữ liệu ngày · USD"
+},
+{
+"en": "Monetization health",
+"vi": "Sức khỏe monetization"
+},
+{
+"en": "AdMob mediation overview metrics",
+"vi": "Chỉ số tổng quan mediation AdMob"
+},
+{
+"en": "Ad impressions",
+"vi": "Lượt hiển thị"
+},
+{
+"en": "Match rate",
+"vi": "Tỷ lệ match"
+},
+{
+"en": "Ad requests matched",
+"vi": "Request quảng cáo được match"
+},
+{
+"en": "Revenue is estimated earnings",
+"vi": "Doanh thu là thu nhập ước tính"
+},
+{
+"en": "Revenue · AdMob",
+"vi": "Doanh thu · AdMob"
+},
+{
+"en": "Cost · Adjust",
+"vi": "Chi phí · Adjust"
+},
+{
+"en": "Profit / loss",
+"vi": "Lãi / lỗ"
+},
+{
+"en": "Campaign",
+"vi": "Camp"
+},
+{
+"en": "Spend",
+"vi": "Chi phí"
+},
+{
+"en": "UA profit/loss",
+"vi": "Lãi/lỗ UA"
+},
+{
+"en": "Ranked by profit in the selected period",
+"vi": "Xếp theo lợi nhuận trong kỳ chọn"
+},
+{
+"en": "Show all UAs ▾",
+"vi": "Xem tất cả UA ▾"
+},
+{
+"en": "Show top UAs ▴",
+"vi": "Thu gọn ▴"
+},
+{
+"en": "Loading UA rankings…",
+"vi": "Đang tải bảng xếp hạng UA…"
+},
+{
+"en": "Rank",
+"vi": "Hạng"
+},
+{
+"en": "UA owner",
+"vi": "UA phụ trách"
+},
+{
+"en": "Adjust spend",
+"vi": "Chi phí Adjust"
+},
+{
+"en": "Loading UA data…",
+"vi": "Đang tải dữ liệu UA…"
+},
+{
+"en": "Profit/loss by app",
+"vi": "Lãi/lỗ theo app"
+},
+{
+"en": "Reconcile AdMob revenue and Adjust spend by app ID",
+"vi": "Đối soát doanh thu AdMob và chi phí Adjust theo app ID"
+},
+{
+"en": "App level",
+"vi": "Theo app"
+},
+{
+"en": "Profit/loss is calculated only when the app has data in both AdMob and Adjust.",
+"vi": "Lãi/lỗ chỉ tính khi app có dữ liệu ở cả AdMob và Adjust."
+},
+{
+"en": "Reconciliation",
+"vi": "Đối soát"
+},
+{
+"en": "Loading app data…",
+"vi": "Đang tải dữ liệu app…"
+},
+{
+"en": "Data coverage",
+"vi": "Độ phủ dữ liệu"
+},
+{
+"en": "Track source coverage as apps migrate",
+"vi": "Theo dõi độ phủ nguồn khi chuyển app"
+},
+{
+"en": "Selected period",
+"vi": "Kỳ đã chọn"
+},
+{
+"en": "Ad revenue synced directly",
+"vi": "Doanh thu quảng cáo đồng bộ trực tiếp"
+},
+{
+"en": "Attribution and UA spend for the selected period",
+"vi": "Attribution và chi phí UA trong kỳ chọn"
+},
+{
+"en": "UA P&L reconciliation",
+"vi": "Đối soát P&L UA"
+},
+{
+"en": "Loading the UA roster and checking Adjust data.",
+"vi": "Đang tải danh sách UA và kiểm tra dữ liệu Adjust."
+},
+{
+"en": "Ranked profit/loss includes only apps with Adjust data in the selected period. Spend is included when Adjust reports it for the selected period.",
+"vi": "Bảng lãi/lỗ chỉ gồm app có dữ liệu Adjust trong kỳ chọn. Chi phí được tính khi Adjust báo cáo trong kỳ."
+},
+{
+"en": "Recorded installs",
+"vi": "Lượt cài ghi nhận"
+},
+{
+"en": "Paid installs",
+"vi": "Lượt cài paid"
+},
+{
+"en": "Paid media attributed installs",
+"vi": "Lượt cài từ kênh trả phí"
+},
+{
+"en": "UA spend",
+"vi": "Chi phí UA"
+},
+{
+"en": "Network cost · USD",
+"vi": "Chi phí network · USD"
+},
+{
+"en": "Paid eCPI",
+"vi": "eCPI paid"
+},
+{
+"en": "Spend / paid installs",
+"vi": "Chi phí / lượt cài paid"
+},
+{
+"en": "Ad revenue",
+"vi": "Doanh thu quảng cáo"
+},
+{
+"en": "AdMob · all users",
+"vi": "AdMob · mọi người dùng"
+},
+{
+"en": "Campaign ROAS & metrics",
+"vi": "ROAS & chỉ số camp"
+},
+{
+"en": "Day revenue",
+"vi": "Doanh thu ngày"
+},
+{
+"en": "Day ROAS",
+"vi": "ROAS ngày"
+},
+{
+"en": "Profit",
+"vi": "Lợi nhuận"
+},
+{
+"en": "All apps",
+"vi": "Tất cả app"
+},
+{
+"en": "All networks",
+"vi": "Tất cả network"
+},
+{
+"en": "List",
+"vi": "Danh sách"
+},
+{
+"en": "Daily ROAS",
+"vi": "ROAS theo ngày"
+},
+{
+"en": "Revenue / install",
+"vi": "Doanh thu / lượt cài"
+},
+{
+"en": "Installs",
+"vi": "Lượt cài"
+},
+{
+"en": "Loading daily ROAS…",
+"vi": "Đang tải ROAS ngày…"
+},
+{
+"en": "Country → Campaign",
+"vi": "Quốc gia → Camp"
+},
+{
+"en": "Rev / install",
+"vi": "DT / lượt cài"
+},
+{
+"en": "Loading countries…",
+"vi": "Đang tải quốc gia…"
+},
+{
+"en": "Install trends",
+"vi": "Xu hướng lượt cài"
+},
+{
+"en": "Paid and organic installs by day",
+"vi": "Lượt cài paid và organic theo ngày"
+},
+{
+"en": "Loading Adjust…",
+"vi": "Đang tải Adjust…"
+},
+{
+"en": "Network performance",
+"vi": "Hiệu quả network"
+},
+{
+"en": "Spend and installs by source",
+"vi": "Chi phí và lượt cài theo nguồn"
+},
+{
+"en": "Loading…",
+"vi": "Đang tải…"
+},
+{
+"en": "Networks from Adjust",
+"vi": "Network từ Adjust"
+},
+{
+"en": "Date",
+"vi": "Ngày"
+},
+{
+"en": "Loading campaigns…",
+"vi": "Đang tải camp…"
+},
+{
+"en": "Totals for the selected date",
+"vi": "Tổng của ngày đã chọn"
+},
+{
+"en": "Campaign filters",
+"vi": "Lọc camp"
+},
+{
+"en": "Search app or name…",
+"vi": "Tìm app hoặc tên…"
+},
+{
+"en": "Search apps",
+"vi": "Tìm app"
+},
+{
+"en": "Apps",
+"vi": "App"
+},
+{
+"en": "Table view",
+"vi": "Kiểu bảng"
+},
+{
+"en": "Group rows by",
+"vi": "Nhóm dòng theo"
+},
+{
+"en": "Sort campaigns",
+"vi": "Sắp xếp camp"
+},
+{
+"en": "Group · Country → Campaign",
+"vi": "Nhóm · Quốc gia → Camp"
+},
+{
+"en": "Group · App → Country → Campaign",
+"vi": "Nhóm · App → Quốc gia → Camp"
+},
+{
+"en": "Group · Campaign → Country",
+"vi": "Nhóm · Camp → Quốc gia"
+},
+{
+"en": "Group · App → Campaign → Country",
+"vi": "Nhóm · App → Camp → Quốc gia"
+},
+{
+"en": "Group · Network → Country → Campaign",
+"vi": "Nhóm · Network → Quốc gia → Camp"
+},
+{
+"en": "Sort · High → low",
+"vi": "Sắp xếp · Cao → thấp"
+},
+{
+"en": "Sort · Geo → Campaign",
+"vi": "Sắp xếp · Geo → Camp"
+},
+{
+"en": "Sort · Campaign → Geo",
+"vi": "Sắp xếp · Camp → Geo"
+},
+{
+"en": "Day revenue / spend",
+"vi": "Doanh thu ngày / chi phí"
+},
+{
+"en": "Day revenue − spend",
+"vi": "Doanh thu ngày − chi phí"
+},
+{
+"en": "Day revenue / installs",
+"vi": "Doanh thu ngày / lượt cài"
+},
+{
+"en": "Rev D0 / spend",
+"vi": "DT D0 / chi phí"
+},
+{
+"en": "Country comes from Adjust install attribution. Installs, revenue, clicks and Google spend per country are Adjust figures. Meta spend per country is estimated: each campaign's hourly Meta spend is split by its Adjust cost share per country.",
+"vi": "Quốc gia lấy từ attribution lượt cài của Adjust. Lượt cài, doanh thu, click và chi phí Google theo quốc gia là số Adjust. Chi phí Meta theo quốc gia là ước tính: chi phí Meta theo giờ của mỗi camp được chia theo tỷ trọng chi phí Adjust của từng quốc gia."
+},
+{
+"en": "AdMob revenue minus Adjust spend for each UA's apps that have Adjust data in the selected period. Apps without Adjust data are left out of the P&L.",
+"vi": "Doanh thu AdMob trừ chi phí Adjust của các app thuộc mỗi UA có dữ liệu Adjust trong kỳ chọn. App không có dữ liệu Adjust không tính vào P&L."
+},
+{
+"en": "Ad revenue on install day from users who installed in this period (Adjust cohort D0). Users who installed earlier are not included. Paid campaigns with spend data only.",
+"vi": "Doanh thu quảng cáo trong ngày cài từ người dùng cài trong kỳ (cohort D0 của Adjust). Không tính người cài trước đó. Chỉ camp paid có dữ liệu chi phí."
+},
+{
+"en": "All ad revenue earned in this period, including users who installed earlier (retention). Paid campaigns with spend data only; organic and campaigns without spend data are listed under the table.",
+"vi": "Toàn bộ doanh thu quảng cáo trong kỳ, gồm cả người dùng cài trước đó (retention). Chỉ camp paid có dữ liệu chi phí; organic và camp không có chi phí nằm dưới bảng."
+},
+{
+"en": "Ad revenue on install day from users who installed in this period (Adjust cohort D0). Users who installed earlier are not included.",
+"vi": "Doanh thu quảng cáo trong ngày cài từ người dùng cài trong kỳ (cohort D0 của Adjust). Không tính người cài trước đó."
+},
+{
+"en": "All ad revenue earned in this period, including users who installed earlier (retention).",
+"vi": "Toàn bộ doanh thu quảng cáo trong kỳ, gồm cả người dùng cài trước đó (retention)."
+},
+{
+"en": "Source: Google AdMob Mediation Report API (estimated earnings) · Adjust Report Service API (app, day, network, campaign, installs, spend). Timezone:",
+"vi": "Nguồn: Google AdMob Mediation Report API (thu nhập ước tính) · Adjust Report Service API (app, ngày, network, camp, lượt cài, chi phí). Múi giờ:"
+},
+{
+"en": "for Adjust revenue and spend (Meta spend re-bucketed from hourly data) · AdMob revenue uses the AdMob account time zone · USD. Adjust coverage reflects activity in the selected period.",
+"vi": "cho doanh thu và chi phí Adjust (chi phí Meta chia lại từ dữ liệu theo giờ) · doanh thu AdMob theo múi giờ tài khoản AdMob · USD. Độ phủ Adjust phản ánh hoạt động trong kỳ chọn."
+},
+{
+"en": "All UAs",
+"vi": "Tất cả UA"
+},
+{
+"en": "All statuses",
+"vi": "Mọi trạng thái"
+},
+{
+"en": "On",
+"vi": "Bật"
+},
+{
+"en": "Off",
+"vi": "Tắt"
+},
+{
+"en": "Turn off",
+"vi": "Tắt"
+},
+{
+"en": "Turn on",
+"vi": "Bật"
+},
+{
+"en": "Apply",
+"vi": "Áp dụng"
+},
+{
+"en": "Clear",
+"vi": "Bỏ chọn"
+},
+{
+"en": "On/Off",
+"vi": "Bật/Tắt"
+},
+{
+"en": "Status",
+"vi": "Trạng thái"
+},
+{
+"en": "Search campaign, ID or ad account…",
+"vi": "Tìm camp, ID hoặc ad account…"
+},
+{
+"en": "Search campaigns",
+"vi": "Tìm camp"
+},
+{
+"en": "Budget change in percent",
+"vi": "Đổi budget theo %"
+},
+{
+"en": "Select all shown Meta campaigns",
+"vi": "Chọn mọi camp Meta đang hiện"
+},
+{
+"en": "No access",
+"vi": "Không có quyền"
+},
+{
+"en": "Unable to complete the Meta request. Press Refresh to try again.",
+"vi": "Meta chưa trả lời được yêu cầu. Bấm Làm mới để thử lại."
+},
+{
+"en": "Not found",
+"vi": "Không tìm thấy"
+},
+{
+"en": "View only",
+"vi": "Chỉ xem"
+},
+{
+"en": "Duplicate",
+"vi": "Nhân bản"
+},
+{
+"en": "Ad sets",
+"vi": "Ad set"
+},
+{
+"en": "Filter",
+"vi": "Lọc"
+},
+{
+"en": "Table",
+"vi": "Bảng"
+},
+{
+"en": "Chart",
+"vi": "Biểu đồ"
+},
+{
+"en": "Rows & metrics",
+"vi": "Dòng & chỉ số"
+},
+{
+"en": "Metric",
+"vi": "Chỉ số"
+},
+{
+"en": "Breakdown",
+"vi": "Chia theo"
+},
+{
+"en": "Line",
+"vi": "Đường"
+},
+{
+"en": "Column",
+"vi": "Cột"
+},
+{
+"en": "Column %",
+"vi": "Cột %"
+},
+{
+"en": "Loading chart…",
+"vi": "Đang tải biểu đồ…"
+},
+{
+"en": "Edit report",
+"vi": "Sửa báo cáo"
+},
+{
+"en": "Rows (dimensions)",
+"vi": "Dòng (dimension)"
+},
+{
+"en": "Metrics (columns)",
+"vi": "Chỉ số (cột)"
+},
+{
+"en": "Reset",
+"vi": "Đặt lại"
+},
+{
+"en": "AdMob filters",
+"vi": "Bộ lọc AdMob"
+},
+{
+"en": "Copy a link to this exact view",
+"vi": "Copy link tới đúng góc nhìn này"
+},
+{
+"en": "Search rows…",
+"vi": "Tìm dòng…"
+},
+{
+"en": "Search rows",
+"vi": "Tìm dòng"
+},
+{
+"en": "Chart type",
+"vi": "Kiểu biểu đồ"
+},
+{
+"en": "Close",
+"vi": "Đóng"
+},
+{
+"en": "Loading AdMob report…",
+"vi": "Đang tải báo cáo AdMob…"
+},
+{
+"en": "Link copied",
+"vi": "Đã copy link"
+},
+{
+"en": "App version, OS version and SDK version cannot be combined with earnings or eCPM (AdMob limit).",
+"vi": "App version, OS version và SDK version không kết hợp được với doanh thu hoặc eCPM (giới hạn của AdMob)."
+},
+{
+"en": "Meta connection",
+"vi": "Kết nối Meta"
+},
+{
+"en": "Disconnect",
+"vi": "Ngắt kết nối"
+},
+{
+"en": "Connect Meta",
+"vi": "Kết nối Meta"
+},
+{
+"en": "Campaign manager",
+"vi": "Quản lý camp"
+},
+{
+"en": "Campaign builder",
+"vi": "Tạo camp"
+},
+{
+"en": "Choose an ad account to view its campaigns.",
+"vi": "Chọn ad account để xem camp."
+},
+{
+"en": "Refresh campaigns",
+"vi": "Làm mới camp"
+},
+{
+"en": "Back to campaigns",
+"vi": "Quay lại danh sách camp"
+},
+{
+"en": "Select an ad account",
+"vi": "Chọn ad account"
+},
+{
+"en": "Other",
+"vi": "Khác"
+},
+{
+"en": "Name",
+"vi": "Tên"
+},
+{
+"en": "Delivery",
+"vi": "Phân phối"
+},
+{
+"en": "Actions",
+"vi": "Thao tác"
+},
+{
+"en": "Previous page",
+"vi": "Trang trước"
+},
+{
+"en": "Next page",
+"vi": "Trang sau"
+},
+{
+"en": "Open in Ads Manager",
+"vi": "Mở trong Ads Manager"
+},
+{
+"en": "Countries",
+"vi": "Quốc gia"
+},
+{
+"en": "Minimum age",
+"vi": "Tuổi tối thiểu"
+},
+{
+"en": "Maximum age",
+"vi": "Tuổi tối đa"
+},
+{
+"en": "Gender",
+"vi": "Giới tính"
+},
+{
+"en": "All",
+"vi": "Tất cả"
+},
+{
+"en": "Men",
+"vi": "Nam"
+},
+{
+"en": "Women",
+"vi": "Nữ"
+},
+{
+"en": "End time",
+"vi": "Thời gian kết thúc"
+},
+{
+"en": "Start time",
+"vi": "Thời gian bắt đầu"
+},
+{
+"en": "Cancel",
+"vi": "Hủy"
+},
+{
+"en": "Save changes",
+"vi": "Lưu thay đổi"
+},
+{
+"en": "No campaigns yet",
+"vi": "Chưa có camp"
+},
+{
+"en": "Build several campaigns, then create them all at once. The server creates them: you can close this tab.",
+"vi": "Dựng nhiều camp rồi tạo tất cả một lần. Server sẽ tạo: bạn có thể đóng tab."
+},
+{
+"en": "Build several campaigns in one tree, edit them together, then create them all. The server does the work: you can close this tab.",
+"vi": "Dựng nhiều camp trong một cây, sửa cùng lúc rồi tạo tất cả. Server làm việc này: bạn có thể đóng tab."
+},
+{
+"en": "Find and manage campaigns, ad sets and ads in the selected account.",
+"vi": "Tìm và quản lý camp, ad set, ad trong tài khoản đã chọn."
+},
+{
+"en": "Templates…",
+"vi": "Mẫu…"
+},
+{
+"en": "Save as template",
+"vi": "Lưu làm mẫu"
+},
+{
+"en": "Check all",
+"vi": "Kiểm tra tất cả"
+},
+{
+"en": "Create campaigns",
+"vi": "Tạo camp"
+},
+{
+"en": "Campaign structure",
+"vi": "Cấu trúc camp"
+},
+{
+"en": "Copy to ad accounts…",
+"vi": "Copy sang ad account…"
+},
+{
+"en": "Clear all",
+"vi": "Xóa hết"
+},
+{
+"en": "1. Campaign",
+"vi": "1. Camp"
+},
+{
+"en": "3. Ads & creative",
+"vi": "3. Ad & creative"
+},
+{
+"en": "Edit several",
+"vi": "Sửa nhiều mục"
+},
+{
+"en": "Apply to selected",
+"vi": "Áp dụng cho mục đã chọn"
+},
+{
+"en": "Duplicate selected",
+"vi": "Nhân bản mục đã chọn"
+},
+{
+"en": "Delete selected",
+"vi": "Xóa mục đã chọn"
+},
+{
+"en": "Back to one item",
+"vi": "Quay lại một mục"
+},
+{
+"en": "Ad name",
+"vi": "Tên ad"
+},
+{
+"en": "Remove this ad",
+"vi": "Bỏ ad này"
+},
+{
+"en": "Edit the ad set",
+"vi": "Sửa ad set"
+},
+{
+"en": "Campaign name",
+"vi": "Tên camp"
+},
+{
+"en": "Auto-generate",
+"vi": "Tự đặt tên"
+},
+{
+"en": "Pattern",
+"vi": "Mẫu tên"
+},
+{
+"en": "App in this ad account",
+"vi": "App trong ad account này"
+},
+{
+"en": "Select an ad account first",
+"vi": "Chọn ad account trước"
+},
+{
+"en": "Budget level",
+"vi": "Cấp budget"
+},
+{
+"en": "Budget type",
+"vi": "Loại budget"
+},
+{
+"en": "Daily",
+"vi": "Theo ngày"
+},
+{
+"en": "Lifetime",
+"vi": "Trọn đời"
+},
+{
+"en": "Ad set name",
+"vi": "Tên ad set"
+},
+{
+"en": "Performance goal",
+"vi": "Mục tiêu hiệu quả"
+},
+{
+"en": "App installs",
+"vi": "Lượt cài app"
+},
+{
+"en": "Bid strategy",
+"vi": "Chiến lược giá thầu"
+},
+{
+"en": "Highest volume",
+"vi": "Khối lượng cao nhất"
+},
+{
+"en": "Languages",
+"vi": "Ngôn ngữ"
+},
+{
+"en": "All languages",
+"vi": "Mọi ngôn ngữ"
+},
+{
+"en": "Loading languages…",
+"vi": "Đang tải ngôn ngữ…"
+},
+{
+"en": "Platforms",
+"vi": "Nền tảng"
+},
+{
+"en": "Automatic",
+"vi": "Tự động"
+},
+{
+"en": "Videos",
+"vi": "Video"
+},
+{
+"en": "Images",
+"vi": "Ảnh"
+},
+{
+"en": "Team library",
+"vi": "Thư viện team"
+},
+{
+"en": "This ad account",
+"vi": "Ad account này"
+},
+{
+"en": "Select shown",
+"vi": "Chọn mục đang hiện"
+},
+{
+"en": "Drop videos here or click to upload",
+"vi": "Thả video vào đây hoặc bấm để tải lên"
+},
+{
+"en": "Headline",
+"vi": "Tiêu đề"
+},
+{
+"en": "Description",
+"vi": "Mô tả"
+},
+{
+"en": "Primary text",
+"vi": "Nội dung chính"
+},
+{
+"en": "Delete",
+"vi": "Xóa"
+},
+{
+"en": "My jobs",
+"vi": "Job của tôi"
+},
+{
+"en": "Everyone",
+"vi": "Mọi người"
+},
+{
+"en": "Ads",
+"vi": "Ad"
+},
+{
+"en": "Started",
+"vi": "Bắt đầu"
+},
+{
+"en": "Campaign jobs",
+"vi": "Job tạo camp"
+},
+{
+"en": "Whose jobs",
+"vi": "Job của ai"
+},
+{
+"en": "Delete on Meta",
+"vi": "Xóa trên Meta"
+},
+{
+"en": "Search account name or ID…",
+"vi": "Tìm tên hoặc ID tài khoản…"
+},
+{
+"en": "Search ad accounts",
+"vi": "Tìm ad account"
+},
+{
+"en": "Ad accounts",
+"vi": "Ad account"
+},
+{
+"en": "Created by the server",
+"vi": "Server tạo"
+},
+{
+"en": "Each campaign copies its media, waits for Meta to finish the videos, then is created paused. You can close this tab: the server keeps going.",
+"vi": "Mỗi camp copy media, chờ Meta xử lý xong video rồi được tạo ở trạng thái paused. Bạn có thể đóng tab: server vẫn chạy tiếp."
+},
+{
+"en": "Done",
+"vi": "Xong"
+},
+{
+"en": "Failed",
+"vi": "Lỗi"
+},
+{
+"en": "Running",
+"vi": "Đang chạy"
+},
+{
+"en": "Queued",
+"vi": "Đang chờ"
+},
+{
+"en": "Deleted on Meta",
+"vi": "Đã xóa trên Meta"
+},
+{
+"en": "Adjust + AdMob connected",
+"vi": "Đã kết nối Adjust + AdMob"
+},
+{
+"en": "Compared with yesterday's full day",
+"vi": "So với cả ngày hôm qua"
+},
+{
+"en": "Rev",
+"vi": "DT"
+},
+{
+"en": "Cost",
+"vi": "Chi phí"
+},
+{
+"en": "Rows",
+"vi": "Số dòng"
+},
+{
+"en": "← Previous",
+"vi": "← Trước"
+},
+{
+"en": "Next →",
+"vi": "Sau →"
+},
+{
+"en": "Not in spend / profit / ROAS: Organic",
+"vi": "Không tính vào chi phí / lợi nhuận / ROAS: Organic"
+},
+{
+"en": "App → Campaign → Country",
+"vi": "App → Camp → Quốc gia"
+},
+{
+"en": "· Ad revenue",
+"vi": "· Doanh thu QC"
+},
+{
+"en": "· Profit",
+"vi": "· Lợi nhuận"
+},
+{
+"en": "App version",
+"vi": "Phiên bản app"
+},
+{
+"en": "Country",
+"vi": "Quốc gia"
+},
+{
+"en": "Format",
+"vi": "Định dạng"
+},
+{
+"en": "Platform",
+"vi": "Nền tảng"
+},
+{
+"en": "Rows:",
+"vi": "Dòng:"
+},
+{
+"en": "· Metrics:",
+"vi": "· Chỉ số:"
+},
+{
+"en": "Estimated earnings",
+"vi": "Thu nhập ước tính"
+},
+{
+"en": "Matched requests",
+"vi": "Request được match"
+},
+{
+"en": "Show rate",
+"vi": "Tỷ lệ hiển thị"
+},
+{
+"en": "Impressions",
+"vi": "Lượt hiển thị"
+},
+{
+"en": "Clicks",
+"vi": "Click"
+},
+{
+"en": "Requests",
+"vi": "Request"
+},
+{
+"en": "＋ Campaign",
+"vi": "＋ Camp"
+},
+{
+"en": "↻ Refresh",
+"vi": "↻ Làm mới"
+},
+{
+"en": "Ctrl/⌘+click to pick several · Shift+click for a range · then edit them together",
+"vi": "Ctrl/⌘+click để chọn nhiều · Shift+click chọn một dải · rồi sửa cùng lúc"
+},
+{
+"en": "No campaigns yet. Add one with ＋ Campaign, or use Duplicate on the Campaigns screen.",
+"vi": "Chưa có camp. Thêm bằng ＋ Camp, hoặc dùng Nhân bản ở màn Camp."
+},
+{
+"en": "Special ad categories",
+"vi": "Danh mục quảng cáo đặc biệt"
+},
+{
+"en": "Ad set · delivery and budget",
+"vi": "Ad set · phân phối và budget"
+},
+{
+"en": "· this ad set (ABO)",
+"vi": "· ad set này (ABO)"
+},
+{
+"en": "Minimum ROAS needs the Target ROAS (value) performance goal and an app event such as Purchase.",
+"vi": "Minimum ROAS cần mục tiêu Target ROAS (value) và một app event như Purchase."
+},
+{
+"en": "Dates use this browser’s time zone.",
+"vi": "Ngày giờ theo múi giờ của trình duyệt."
+},
+{
+"en": "Attribution and EU disclosures",
+"vi": "Attribution và công bố EU"
+},
+{
+"en": "Click window",
+"vi": "Cửa sổ click"
+},
+{
+"en": "View window",
+"vi": "Cửa sổ view"
+},
+{
+"en": "Beneficiary (if required)",
+"vi": "Người thụ hưởng (nếu cần)"
+},
+{
+"en": "Payer (if required)",
+"vi": "Người trả tiền (nếu cần)"
+},
+{
+"en": "Ad set · audience and placements",
+"vi": "Ad set · đối tượng và vị trí"
+},
+{
+"en": "Include countries (ISO codes)",
+"vi": "Quốc gia nhắm (mã ISO)"
+},
+{
+"en": "Exclude countries (ISO codes)",
+"vi": "Quốc gia loại trừ (mã ISO)"
+},
+{
+"en": "Blank = worldwide. Singapore and Taiwan are excluded by default.",
+"vi": "Để trống = toàn cầu. Singapore và Đài Loan mặc định bị loại trừ."
+},
+{
+"en": "Audience mode",
+"vi": "Chế độ đối tượng"
+},
+{
+"en": "Placement mode",
+"vi": "Chế độ vị trí"
+},
+{
+"en": "Ads and creative",
+"vi": "Ad và creative"
+},
+{
+"en": "Creative format",
+"vi": "Định dạng creative"
+},
+{
+"en": "Instagram user ID (optional)",
+"vi": "Instagram user ID (không bắt buộc)"
+},
+{
+"en": "Manage library ↗",
+"vi": "Quản lý thư viện ↗"
+},
+{
+"en": "Drop videos here or click to upload to the team library · MP4 or MOV up to 4 GB · stays in the library even if an ad account is banned",
+"vi": "Thả video vào đây hoặc bấm để tải lên thư viện team · MP4 hoặc MOV tối đa 4 GB · vẫn còn trong thư viện kể cả khi ad account bị ban"
+},
+{
+"en": "Select an ad account first.",
+"vi": "Chọn ad account trước."
+},
+{
+"en": "Select a Meta ad account first.",
+"vi": "Chọn ad account Meta trước."
+},
+{
+"en": "Same thumbnail for every video (optional)",
+"vi": "Cùng thumbnail cho mọi video (không bắt buộc)"
+},
+{
+"en": "Reload Meta assets",
+"vi": "Tải lại tài sản Meta"
+},
+{
+"en": "Manage assets in Meta",
+"vi": "Quản lý tài sản trên Meta"
+},
+{
+"en": "Created",
+"vi": "Đã tạo"
+},
+{
+"en": "Log",
+"vi": "Nhật ký"
+},
+{
+"en": "Edit a copy",
+"vi": "Sửa bản sao"
+},
+{
+"en": "Leave blank for worldwide",
+"vi": "Để trống = toàn cầu"
+},
+{
+"en": "Search language…",
+"vi": "Tìm ngôn ngữ…"
+},
+{
+"en": "Search by name",
+"vi": "Tìm theo tên"
+},
+{
+"en": "Blank = campaign name",
+"vi": "Để trống = tên camp"
+},
+{
+"en": "Blank = media file name",
+"vi": "Để trống = tên file media"
+},
+{
+"en": "Put an editable copy in the builder",
+"vi": "Đưa bản sao vào builder để sửa"
+},
+{
+"en": "Delete this campaign on Meta",
+"vi": "Xóa camp này trên Meta"
+},
+{
+"en": "Remove from this list",
+"vi": "Bỏ khỏi danh sách"
+},
+{
+"en": "Save the selected campaign's settings (without media) as a template",
+"vi": "Lưu cài đặt camp đang chọn (không gồm media) làm mẫu"
+},
+{
+"en": "Check every campaign with Meta without creating anything",
+"vi": "Kiểm tra mọi camp với Meta mà không tạo gì"
+},
+{
+"en": "New campaign in the selected ad account",
+"vi": "Camp mới trong ad account đã chọn"
+},
+{
+"en": "Copy the selected campaigns into other ad accounts",
+"vi": "Copy camp đã chọn sang ad account khác"
+},
+{
+"en": "Share of the Meta app’s hourly call limit used in the last hour. Above 70% the dashboard skips optional calls.",
+"vi": "Phần trăm giới hạn gọi API theo giờ của app Meta đã dùng trong giờ qua. Trên 70% dashboard bỏ qua các lần gọi không bắt buộc."
+},
+{
+"re": "^(\\d+) selected$",
+"vi": "Đã chọn $1"
+},
+{
+"re": "^Rows: $",
+"vi": "Dòng: "
+},
+{
+"re": "^([\\d,.]+[KMB]?) installs · ([\\d,.]+[KMB]?) clicks$",
+"vi": "$1 lượt cài · $2 click"
+},
+{
+"re": "^AdMob · (\\d+) apps?$",
+"vi": "AdMob · $1 app"
+},
+{
+"re": "^Adjust · (\\d+) apps?$",
+"vi": "Adjust · $1 app"
+},
+{
+"re": "^(\\d+) apps · (\\d+) UAs in the roster$",
+"vi": "$1 app · $2 UA trong roster"
+},
+{
+"re": "^(\\d+) UA · (\\d+) Adjust apps included in this period$",
+"vi": "$1 UA · $2 app Adjust trong kỳ"
+},
+{
+"re": "^Updated (.+)$",
+"vi": "Cập nhật $1"
+},
+{
+"re": "^UA · (.+)$",
+"vi": "UA · $1"
+},
+{
+"re": "^Synced (.+)$",
+"vi": "Đồng bộ $1"
+},
+{
+"re": "^was (.+)$",
+"vi": "trước: $1"
+},
+{
+"re": "^Not counted: (\\S+) Meta spend from (\\d+) campaigns? with no app code in the name \\(other ads in shared ad accounts\\) · view list$",
+"vi": "Chưa tính: $1 chi phí Meta từ $2 camp không có mã app trong tên (quảng cáo khác trong ad account dùng chung) · xem danh sách"
+},
+{
+"re": "^(\\d+)/(\\d+) apps?$",
+"vi": "$1/$2 app"
+},
+{
+"re": "^(\\d+)/(\\d+) AdMob apps matched to Adjust · (\\d+) more Adjust apps? with activity listed below \\(P&L stays blank until the AdMob app is mapped\\)\\.$",
+"vi": "$1/$2 app AdMob đã khớp Adjust · $3 app Adjust khác có hoạt động ở bên dưới (P&L để trống tới khi map app AdMob)."
+},
+{
+"re": "^Page (\\d+) of (\\d+)$",
+"vi": "Trang $1/$2"
+},
+{
+"re": "^UA Master has (\\d+) apps and (\\d+) UAs; (\\d+) apps with Adjust data included in the leaderboard\\.$",
+"vi": "UA Master có $1 app và $2 UA; $3 app có dữ liệu Adjust được tính vào bảng xếp hạng."
+},
+{
+"re": "^UA Master has (\\d+) apps and (\\d+) UAs; (\\d+) apps with Adjust data included in the leaderboard; spend not assigned to a UA (\\S+)\\.$",
+"vi": "UA Master có $1 app và $2 UA; $3 app có dữ liệu Adjust được tính vào bảng xếp hạng; chi phí chưa gán UA $4."
+},
+{
+"re": "^AdMob · Adjust tracks (.+)$",
+"vi": "AdMob · Adjust ghi nhận $1"
+},
+{
+"re": "^· ([\\d,]+) installs · Meta campaigns without spend data$",
+"vi": "· $1 lượt cài · Camp Meta không có dữ liệu chi phí"
+},
+{
+"re": "^· ([\\d,]+) installs\\. Adjust revenue in total:$",
+"vi": "· $1 lượt cài. Tổng doanh thu Adjust:"
+},
+{
+"re": "^= paid (\\S+) \\+ these\\.$",
+"vi": "= paid $1 + các mục này."
+},
+{
+"re": "^Spend · eCPI (.+)$",
+"vi": "Chi phí · eCPI $1"
+},
+{
+"re": "^(\\d+) networks?$",
+"vi": "$1 network"
+},
+{
+"re": "^campaigns? · ([\\d,]+) on · Spend$",
+"vi": "camp · $1 đang bật · Chi phí"
+},
+{
+"re": "^Total · ([\\d,]+) rows?$",
+"vi": "Tổng · $1 dòng"
+},
+{
+"re": "^Select an ad account \\((\\d+)\\)$",
+"vi": "Chọn ad account ($1)"
+},
+{
+"re": "^Team Meta · (.+) · Meta app limit (\\d+)%$",
+"vi": "Meta team · $1 · giới hạn app Meta $2%"
+},
+{
+"re": "^(\\d+) ad sets? · media (\\d+)/(\\d+)$",
+"vi": "$1 ad set · media $2/$3"
+},
+{
+"re": "^(\\d+) ads? · paused$",
+"vi": "$1 ad · paused"
+},
+{
+"re": "^Campaign (\\d+)$",
+"vi": "Camp $1"
+},
+{
+"en": "Accounts",
+"vi": "Danh sách tài khoản"
+},
+{
+"en": "Each UA signs in to the dashboard with their own username. Passwords are shown only once, on creation or reset; send each one privately.",
+"vi": "Mỗi UA đăng nhập dashboard bằng username riêng. Mật khẩu chỉ hiện một lần khi tạo hoặc đặt lại, hãy gửi riêng cho từng người."
+},
+{
+"en": "Password for",
+"vi": "Mật khẩu của"
+},
+{
+"en": "Hide",
+"vi": "Ẩn"
+},
+{
+"en": "Display name",
+"vi": "Tên hiển thị"
+},
+{
+"en": "Create account",
+"vi": "Tạo tài khoản"
+},
+{
+"en": "Last sign-in",
+"vi": "Đăng nhập gần nhất"
+},
+{
+"en": "Meta activity log",
+"vi": "Lịch sử thao tác Meta"
+},
+{
+"en": "Filter by user",
+"vi": "Lọc theo người"
+},
+{
+"en": "Time",
+"vi": "Thời gian"
+},
+{
+"en": "User",
+"vi": "Người"
+},
+{
+"en": "Action",
+"vi": "Thao tác"
+},
+{
+"en": "Ad account",
+"vi": "Tài khoản QC"
+},
+{
+"en": "Object",
+"vi": "Đối tượng"
+},
+{
+"en": "Details",
+"vi": "Chi tiết"
+},
+{
+"en": "Create campaign",
+"vi": "Tạo camp"
+},
+{
+"en": "Edit",
+"vi": "Sửa"
+},
+{
+"en": "Active",
+"vi": "Đang hoạt động"
+},
+{
+"en": "Locked",
+"vi": "Đã khoá"
+},
+{
+"en": "Reset password",
+"vi": "Đặt lại mật khẩu"
+},
+{
+"re": "^Generate a new password for (.+)\\? The old one will stop working\\.$",
+"vi": "Tạo mật khẩu mới cho $1? Mật khẩu cũ sẽ không dùng được nữa."
+},
+{
+"re": "^Password reset for (.+)\\.$",
+"vi": "Đã đặt lại mật khẩu cho $1."
+},
+{
+"en": "Lock",
+"vi": "Khoá"
+},
+{
+"en": "Unlock",
+"vi": "Mở khoá"
+},
+{
+"re": "^Lock (.+)\\? They will be signed out within 30 seconds\\.$",
+"vi": "Khoá $1? Người này sẽ bị đăng xuất trong vòng 30 giây."
+},
+{
+"re": "^Locked (.+)\\.$",
+"vi": "Đã khoá $1."
+},
+{
+"re": "^Unlocked (.+)\\.$",
+"vi": "Đã mở khoá $1."
+},
+{
+"en": "No UA accounts yet.",
+"vi": "Chưa có tài khoản UA nào."
+},
+{
+"re": "^(.*?)Error: (.+)$",
+"vi": "$1Lỗi: $2"
+},
+{
+"en": "No activity yet.",
+"vi": "Chưa có thao tác nào."
+},
+{
+"re": "^Created account (.+)\\.$",
+"vi": "Đã tạo tài khoản $1."
+},
+{
+"en": "Password copied.",
+"vi": "Đã copy mật khẩu."
+},
+{
+"en": "Couldn't copy. Select the password and copy it manually.",
+"vi": "Không copy được, hãy bôi đen mật khẩu để copy."
+},
+{
+"en": "Meta account connection",
+"vi": "Kết nối tài khoản Meta"
+},
+{
+"en": "How to get a token",
+"vi": "Hướng dẫn lấy token"
+},
+{
+"en": "Each UA uses a token from a Meta account that can manage their assigned ad accounts and Pages.",
+"vi": "Mỗi UA dùng token của tài khoản Meta có quyền quản lý tài khoản quảng cáo và Page được giao."
+},
+{
+"en": "Open",
+"vi": "Mở"
+},
+{
+"en": "and sign in with the Facebook account you use to manage ads.",
+"vi": "và đăng nhập bằng tài khoản Facebook dùng để quản lý quảng cáo."
+},
+{
+"en": "Under",
+"vi": "Ở mục"
+},
+{
+"en": ", pick the company app an admin has given you access to. Avoid the default \"Graph API Explorer\" app: it hits API rate limits easily (error #4). Under",
+"vi": ", chọn app của công ty mà quản trị viên đã cấp quyền cho bạn, không dùng app mặc định \"Graph API Explorer\" vì app đó dễ chạm giới hạn gọi API (lỗi #4). Trong"
+},
+{
+"en": ", choose",
+"vi": ", chọn"
+},
+{
+"en": "In",
+"vi": "Trong"
+},
+{
+"en": ", add",
+"vi": ", thêm"
+},
+{
+"en": "to manage campaigns. Add",
+"vi": "để quản lý camp. Thêm"
+},
+{
+"en": "if you need to pick a Page when creating ads.",
+"vi": "nếu cần chọn Page khi tạo quảng cáo."
+},
+{
+"en": "Click",
+"vi": "Bấm"
+},
+{
+"en": "and grant the permissions on Meta. Copy the token, go back to the",
+"vi": "và cấp quyền trên Meta. Sao chép token, quay lại tab"
+},
+{
+"en": "tab, paste it into the field and click",
+"vi": ", dán vào ô nhập rồi bấm"
+},
+{
+"en": "If you can't see the Meta App, ad account or Page you need, ask your Meta admin to check your permissions. If the token expires, generate a new one and reconnect.",
+"vi": "Nếu không thấy Meta App, tài khoản quảng cáo hoặc Page cần dùng, hãy nhờ quản trị viên Meta kiểm tra quyền. Nếu token hết hạn, tạo token mới và kết nối lại."
+},
+{
+"en": "Only paste the token into the connect field on Vionyx Dashboard. Never send it over chat or screenshot it while it's visible.",
+"vi": "Chỉ dán token vào ô kết nối trên Vionyx Dashboard. Tránh gửi token qua chat hoặc chụp ảnh khi token đang hiển thị."
+},
+{
+"en": "Read Meta's official docs",
+"vi": "Xem tài liệu chính thức của Meta"
+},
+{
+"en": "Pick an app to fill in the Meta App ID and Google Play URL. If it isn't listed, enter them manually below.",
+"vi": "Chọn app để tự điền Meta App ID và Google Play URL. Không thấy app thì vẫn nhập tay bên dưới."
+},
+{
+"en": "The team's shared Meta token has expired or been revoked. Ask an admin to update it; meanwhile you can use a personal token below.",
+"vi": "Token Meta chung của team đã hết hạn hoặc bị thu hồi. Báo admin cập nhật token team; trong lúc chờ có thể dùng token cá nhân bên dưới."
+},
+{
+"en": "The team's shared Meta token lacks the ads_management permission. Ask an admin to re-grant it; meanwhile you can use a personal token below.",
+"vi": "Token Meta chung của team thiếu quyền ads_management. Báo admin cấp lại token team; trong lúc chờ có thể dùng token cá nhân bên dưới."
+},
+{
+"en": "Drop videos or images here, or click to choose files",
+"vi": "Kéo thả video / ảnh vào đây, hoặc bấm để chọn file"
+},
+{
+"en": "MP4, MOV up to 4 GB · JPG, PNG up to 30 MB · multiple files OK",
+"vi": "MP4, MOV tối đa 4 GB · JPG, PNG tối đa 30 MB · chọn nhiều file cùng lúc được"
+},
+{
+"en": "After upload, copy to:",
+"vi": "Up xong copy luôn sang:"
+},
+{
+"en": "None, library only",
+"vi": "Không, chỉ lưu vào thư viện"
+},
+{
+"en": "Choose ad accounts",
+"vi": "Chọn ad account"
+},
+{
+"en": "The tool is only a transit stop: originals are kept for",
+"vi": "Tool là trạm trung chuyển: file gốc giữ"
+},
+{
+"en": "48 hours",
+"vi": "48 giờ"
+},
+{
+"en": "for copying to ad accounts, then deleted. Copies already on ad accounts stay; files never copied anywhere are gone for good.",
+"vi": "để copy sang ad account rồi tự xoá. Video vẫn nằm trên các acc đã copy; file chưa copy sang acc nào sẽ bị xoá hẳn."
+},
+{
+"en": "Search by file name…",
+"vi": "Tìm theo tên file…"
+},
+{
+"en": "Search by file name",
+"vi": "Tìm theo tên file"
+},
+{
+"en": "File type",
+"vi": "Loại file"
+},
+{
+"en": "Image",
+"vi": "Ảnh"
+},
+{
+"en": "Uploader",
+"vi": "Người up"
+},
+{
+"en": "Whole team",
+"vi": "Cả team"
+},
+{
+"en": "Mine",
+"vi": "Của tôi"
+},
+{
+"en": "Sort",
+"vi": "Sắp xếp"
+},
+{
+"en": "Newest",
+"vi": "Mới nhất"
+},
+{
+"en": "Oldest",
+"vi": "Cũ nhất"
+},
+{
+"en": "Largest",
+"vi": "Nặng nhất"
+},
+{
+"en": "Name A–Z",
+"vi": "Tên A–Z"
+},
+{
+"en": "Select all",
+"vi": "Chọn tất cả"
+},
+{
+"en": "Copy to ad accounts",
+"vi": "Copy sang ad account"
+},
+{
+"en": "Download",
+"vi": "Tải về"
+},
+{
+"en": "Deselect",
+"vi": "Bỏ chọn"
+},
+{
+"en": "Pick one or more ad accounts. Accounts that already have the file show \"Already there\"; copying again costs nothing.",
+"vi": "Chọn một hoặc nhiều ad account. Acc đã có file sẽ hiện \"Đã có\", copy lại cũng không tốn thêm."
+},
+{
+"en": "Search ad accounts by name or ID…",
+"vi": "Tìm ad account theo tên hoặc ID…"
+},
+{
+"en": "Start copy",
+"vi": "Bắt đầu copy"
+},
+{
+"en": "Connection lost during upload.",
+"vi": "Mất kết nối khi đang up."
+},
+{
+"en": "This part is taking too long; retrying.",
+"vi": "Phần này up quá lâu, đang thử lại."
+},
+{
+"en": "Only MP4/MOV videos and JPG/PNG images are accepted.",
+"vi": "Chỉ nhận video MP4/MOV hoặc ảnh JPG/PNG."
+},
+{
+"en": "Videos can be up to 4 GB.",
+"vi": "Video tối đa 4 GB."
+},
+{
+"en": "Images can be up to 30 MB.",
+"vi": "Ảnh tối đa 30 MB."
+},
+{
+"re": "^(.*?)Waiting for a slot…$",
+"vi": "$1Đang chờ lượt…"
+},
+{
+"re": "^(.*?)Meta is rate-limiting this account; resuming in (\\d+) min$",
+"vi": "$1Meta giới hạn tốc độ acc này, tự chạy tiếp sau $2 phút"
+},
+{
+"re": "^(.*?)Meta is rate-limiting this account; resuming in (\\d+)s$",
+"vi": "$1Meta giới hạn tốc độ acc này, tự chạy tiếp sau $2s"
+},
+{
+"re": "^(.*?)Network or Meta hiccup; retrying in (\\d+)s$",
+"vi": "$1Mạng/Meta chập chờn, tự thử lại sau $2s"
+},
+{
+"re": "^Select file: (.+)$",
+"vi": "Chọn $1"
+},
+{
+"re": "^View details: (.+)$",
+"vi": "Xem chi tiết $1"
+},
+{
+"re": "^On (\\d+) accounts?$",
+"vi": "Có trên $1 acc"
+},
+{
+"en": "Not copied",
+"vi": "Chưa copy"
+},
+{
+"en": "Original deleted · on Meta only",
+"vi": "File gốc đã xoá · chỉ còn trên Meta"
+},
+{
+"re": "^Original auto-deletes in (\\d+)h$",
+"vi": "File gốc tự xoá sau $1 giờ"
+},
+{
+"en": "Original auto-deletes soon",
+"vi": "File gốc sắp tự xoá"
+},
+{
+"re": "^(\\d+) videos? · (\\d+) images? · (.+)$",
+"vi": "$1 video · $2 ảnh · $3"
+},
+{
+"en": "No files yet",
+"vi": "Chưa có file nào"
+},
+{
+"en": "No files match the filters",
+"vi": "Không có file nào khớp bộ lọc"
+},
+{
+"en": "The library is empty",
+"vi": "Thư viện đang trống"
+},
+{
+"en": "Try another keyword or file type, or pick \"Whole team\".",
+"vi": "Thử đổi từ khoá, loại file hoặc chọn \"Cả team\"."
+},
+{
+"en": "Drop videos into the box above to get started. Files stay here even if an ad account gets disabled.",
+"vi": "Kéo thả video vào ô phía trên để bắt đầu. File nằm ở đây kể cả khi ad account bị khoá."
+},
+{
+"en": "Deselect all",
+"vi": "Bỏ chọn tất cả"
+},
+{
+"re": "^(\\d+) selected · (.+)$",
+"vi": "$1 đã chọn · $2"
+},
+{
+"en": "Waiting…",
+"vi": "Đang chờ…"
+},
+{
+"en": "Change",
+"vi": "Đổi"
+},
+{
+"re": "^→ (.+): waiting…$",
+"vi": "→ $1: chờ…"
+},
+{
+"re": "^→ (.+): copying…$",
+"vi": "→ $1: đang copy…"
+},
+{
+"en": "Preparing…",
+"vi": "Đang chuẩn bị…"
+},
+{
+"re": "^(.+) · (\\d+:\\d{2}) left$",
+"vi": "$1 · còn $2"
+},
+{
+"re": "^Network hiccup, retrying part (\\d+)…$",
+"vi": "Mạng chập chờn, thử lại phần $1…"
+},
+{
+"en": "Finishing…",
+"vi": "Đang hoàn tất…"
+},
+{
+"en": "Added to library ✓",
+"vi": "Đã vào thư viện ✓"
+},
+{
+"re": "^Added to library ✓ · (\\d+) accounts? failed: select the file in the library and click Copy to retry$",
+"vi": "Đã vào thư viện ✓ · $1 acc lỗi: chọn file trong thư viện rồi bấm Copy để thử lại"
+},
+{
+"re": "^Added to library and (\\d+) ad accounts? ✓$",
+"vi": "Đã vào thư viện và $1 ad account ✓"
+},
+{
+"en": "Size",
+"vi": "Dung lượng"
+},
+{
+"en": "Duration",
+"vi": "Thời lượng"
+},
+{
+"en": "Dimensions",
+"vi": "Kích thước"
+},
+{
+"en": "Uploaded by",
+"vi": "Người up"
+},
+{
+"en": "Uploaded",
+"vi": "Ngày up"
+},
+{
+"en": "Original",
+"vi": "File gốc"
+},
+{
+"re": "^Auto-deletes (.+)$",
+"vi": "Tự xoá lúc $1"
+},
+{
+"en": "Deleted from the tool; the video is still on the accounts below",
+"vi": "Đã xoá khỏi tool, video vẫn nằm trên các acc bên dưới"
+},
+{
+"en": "You can still copy it to new accounts: the tool pulls the video from an account that already has it.",
+"vi": "Copy sang acc mới vẫn được: tool lấy video từ một acc đã có trên Meta."
+},
+{
+"en": "File name",
+"vi": "Tên file"
+},
+{
+"en": "Rename",
+"vi": "Đổi tên"
+},
+{
+"en": "Renamed.",
+"vi": "Đã đổi tên."
+},
+{
+"re": "^On (\\d+) ad accounts?$",
+"vi": "Đã có trên $1 ad account"
+},
+{
+"en": "Not copied to any ad account yet",
+"vi": "Chưa copy sang ad account nào"
+},
+{
+"re": "^(.+) · unavailable$",
+"vi": "$1 · không dùng được"
+},
+{
+"en": "Already there",
+"vi": "Đã có"
+},
+{
+"re": "^Has (\\d+)/(\\d+)$",
+"vi": "Có $1/$2"
+},
+{
+"en": "Files already on this account",
+"vi": "Số file đã có sẵn trên acc này"
+},
+{
+"en": "No matching ad accounts.",
+"vi": "Không có ad account nào khớp."
+},
+{
+"en": "Loading ad accounts…",
+"vi": "Đang tải danh sách ad account…"
+},
+{
+"re": "^New uploads will auto-copy to (\\d+) ad accounts?$",
+"vi": "File mới sẽ tự copy sang $1 ad account"
+},
+{
+"en": "No accounts selected: uploads stay in the library only",
+"vi": "Chưa chọn acc nào: file chỉ lưu vào thư viện"
+},
+{
+"re": "^(\\d+) files? \\((.+)\\) → (\\d+) ad accounts?$",
+"vi": "$1 file ($2) → $3 ad account"
+},
+{
+"en": "Copying…",
+"vi": "Đang copy…"
+},
+{
+"en": "All there ✓",
+"vi": "Đã có hết ✓"
+},
+{
+"en": "Copy missing only",
+"vi": "Copy phần còn thiếu"
+},
+{
+"en": "Auto-copy new uploads to",
+"vi": "Up xong copy luôn sang ad account"
+},
+{
+"en": "Save selection",
+"vi": "Lưu lựa chọn"
+},
+{
+"en": "Every file you upload is copied to these accounts as soon as the upload finishes. Your choice is saved in this browser.",
+"vi": "Mỗi file bạn up vào thư viện sẽ tự copy sang các acc này ngay sau khi up xong. Lựa chọn được nhớ trên trình duyệt này."
+},
+{
+"re": "^New uploads will now auto-copy to (\\d+) ad accounts?\\.$",
+"vi": "File up từ giờ sẽ tự copy sang $1 ad account."
+},
+{
+"en": "Auto-copy off: uploads stay in the library only.",
+"vi": "Đã tắt tự copy: file chỉ lưu vào thư viện."
+},
+{
+"en": "Checking…",
+"vi": "Kiểm tra…"
+},
+{
+"re": "^Copying (\\d+)%$",
+"vi": "Đang copy $1%"
+},
+{
+"en": "Done ✓",
+"vi": "Xong ✓"
+},
+{
+"re": "^(\\d+) cop(?:y|ies) failed; see details above\\.$",
+"vi": "$1 lượt copy lỗi, xem chi tiết ở trên."
+},
+{
+"en": "Copy complete. Meta needs a few minutes to process videos, then they appear in Ads Manager → Add media → Video.",
+"vi": "Đã copy xong. Video cần vài phút để Meta xử lý, sau đó vào Ads Manager → Add media → Video là thấy."
+},
+{
+"re": "^Open (.+)$",
+"vi": "Mở $1"
+},
+{
+"re": "^(\\d+) files? can't be downloaded: the original expired after 48 hours and only the copies on Meta remain\\.$",
+"vi": "$1 file đã hết hạn lưu file gốc (48 giờ) nên không tải về được, chỉ còn trên Meta."
+},
+{
+"re": "^Delete (.+) from the library\\?\\n\\nRunning ads are not affected, but the file can no longer be copied to new accounts\\.$",
+"vi": "Xoá $1 khỏi thư viện?\n\nAd đang chạy không bị ảnh hưởng, nhưng sẽ không copy được sang acc mới nữa."
+},
+{
+"re": "^Couldn't delete (\\d+) files?\\.$",
+"vi": "Xoá lỗi $1 file."
+},
+{
+"re": "^Deleted (\\d+) files?\\.$",
+"vi": "Đã xoá $1 file."
+},
+{
+"re": "^(.*?)The original expired from the tool \\(48 hours\\) and couldn't be fetched from any account that has this video((?: \\(.*\\))?)\\. Please upload the file again\\.$",
+"vi": "$1File gốc đã hết hạn lưu trên tool (48 giờ) và không lấy lại được từ acc nào đã có video này$2. Hãy up lại file."
+},
+{
+"re": "^(.*?)Meta \\(#4\\): the Meta app behind this token hit its hourly API limit, which is shared by everyone using that app\\. Wait about an hour and try again, or create a new token with your company's own app selected under Meta App instead of the default \"Graph API Explorer\"\\.$",
+"vi": "$1Meta (#4): app Meta dùng để tạo token đã chạm giới hạn số lần gọi API trong giờ, tính chung cho mọi người dùng app đó. Đợi khoảng 1 giờ rồi thử lại, hoặc tạo token mới và ở mục Meta App chọn app riêng của công ty, không dùng app mặc định \"Graph API Explorer\"."
+},
+{
+"re": "^(.*?)Meta \\(#4\\): the Meta app behind this token hit its hourly API limit, which is shared by everyone using that app\\. Wait about an hour and try again, or create a new token with your company's own app selected under Meta App instead of the default \"Graph API Explorer\"\\. Meta allows retries again in about (\\d+) min\\.$",
+"vi": "$1Meta (#4): app Meta dùng để tạo token đã chạm giới hạn số lần gọi API trong giờ, tính chung cho mọi người dùng app đó. Đợi khoảng 1 giờ rồi thử lại, hoặc tạo token mới và ở mục Meta App chọn app riêng của công ty, không dùng app mặc định \"Graph API Explorer\". Meta cho chạy lại sau khoảng $2 phút."
+},
+{
+"re": "^(.*?)Meta \\(#17\\): this Meta account is making too many API calls\\. Wait a few minutes and try again\\.$",
+"vi": "$1Meta (#17): tài khoản Meta này đang gọi API quá nhiều. Đợi vài phút rồi thử lại."
+},
+{
+"re": "^(.*?)Meta \\(#17\\): this Meta account is making too many API calls\\. Wait a few minutes and try again\\. Meta allows retries again in about (\\d+) min\\.$",
+"vi": "$1Meta (#17): tài khoản Meta này đang gọi API quá nhiều. Đợi vài phút rồi thử lại. Meta cho chạy lại sau khoảng $2 phút."
+},
+{
+"re": "^(.*?)Meta \\(#32\\): Meta is rate-limiting API calls for this Page\\. Wait a few minutes and try again\\.$",
+"vi": "$1Meta (#32): Page này đang bị Meta giới hạn số lần gọi API. Đợi vài phút rồi thử lại."
+},
+{
+"re": "^(.*?)Meta \\(#32\\): Meta is rate-limiting API calls for this Page\\. Wait a few minutes and try again\\. Meta allows retries again in about (\\d+) min\\.$",
+"vi": "$1Meta (#32): Page này đang bị Meta giới hạn số lần gọi API. Đợi vài phút rồi thử lại. Meta cho chạy lại sau khoảng $2 phút."
+},
+{
+"re": "^(.*?)Meta \\(#613\\): API calls are coming in too fast\\. Wait a few minutes and try again\\.$",
+"vi": "$1Meta (#613): đang gọi API quá nhanh. Đợi vài phút rồi thử lại."
+},
+{
+"re": "^(.*?)Meta \\(#613\\): API calls are coming in too fast\\. Wait a few minutes and try again\\. Meta allows retries again in about (\\d+) min\\.$",
+"vi": "$1Meta (#613): đang gọi API quá nhanh. Đợi vài phút rồi thử lại. Meta cho chạy lại sau khoảng $2 phút."
+},
+{
+"re": "^(.*?)Meta \\(#80004\\): this ad account is being rate-limited\\. Wait a few minutes and try again\\.$",
+"vi": "$1Meta (#80004): ad account đang bị giới hạn số lần gọi API. Đợi vài phút rồi thử lại."
+},
+{
+"re": "^(.*?)Meta \\(#80004\\): this ad account is being rate-limited\\. Wait a few minutes and try again\\. Meta allows retries again in about (\\d+) min\\.$",
+"vi": "$1Meta (#80004): ad account đang bị giới hạn số lần gọi API. Đợi vài phút rồi thử lại. Meta cho chạy lại sau khoảng $2 phút."
+}
+]

@@ -399,7 +399,7 @@ const admobPanel = (() => {
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })), a = document.createElement('a');
     a.href = url; a.download = `admob-${$('#range').value}-${data.dims.join('-').toLowerCase()}.csv`; a.click(); URL.revokeObjectURL(url);
   };
-  el('admobReload').onclick = () => { fresh = true; optionCache.clear(); refresh(); };
+  const reload = () => { fresh = true; optionCache.clear(); refresh(); };
 
   // --- load ---------------------------------------------------------------------------------------------------
   async function refresh() {
@@ -441,6 +441,6 @@ const admobPanel = (() => {
     document.querySelector('.nav button[data-view="admob-data"]')?.click();
     return true;
   }
-  return { open, refresh, fromLink };
+  return { open, refresh, reload, fromLink };
 })();
 function loadAdmobDetail() { admobPanel.open(); }

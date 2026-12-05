@@ -192,7 +192,7 @@ const throttled = await call('/api/meta/push', { cookies: member, data: { accoun
 assert.equal(throttled.status, 429);
 const throttledBody = await throttled.json();
 assert.equal(throttledBody.retry_after, 720);
-assert.match(throttledBody.error, /khoảng 12 phút/);
+assert.match(throttledBody.error, /about 12 min/);
 throttleReads = false;
 const log = sqlite.prepare('SELECT path, code, usage FROM meta_error_log ORDER BY at DESC LIMIT 1').get();
 assert.equal(log.code, 80004);
@@ -283,7 +283,7 @@ assert.deepEqual(await (await call('/api/meta/push', { cookies: member, data: { 
 assert.equal(fromMeta.length, 1);
 const lost = await call('/api/meta/push', { cookies: member, data: { account: account2, mediaId: orphan } });
 assert.equal(lost.status, 410);
-assert.match((await lost.json()).error, /up lại file/);
+assert.match((await lost.json()).error, /upload the file again/);
 const clock = Date.now;
 Date.now = () => clock() + 15 * 60000;
 const after = (await (await call('/api/media/list?kind=all', { cookies: member })).json()).rows;

@@ -262,8 +262,8 @@ async function metaPushFromMeta(env, token, account, row, remember) {
       lastError = error;
     }
   }
-  throw metaError('File gốc đã hết hạn lưu trên tool (48 giờ) và không lấy lại được từ acc nào đã có video này'
-    + (lastError ? ` (${String(lastError.message).slice(0, 160)})` : '') + '. Hãy up lại file.', 410);
+  throw metaError("The original expired from the tool (48 hours) and couldn't be fetched from any account that has this video"
+    + (lastError ? ` (${String(lastError.message).slice(0, 160)})` : '') + '. Please upload the file again.', 410);
 }
 
 // Copies one library item into an ad account. Images go up in one request. Videos use Meta's
@@ -426,7 +426,7 @@ async function metaGraphForm(token, path, fields, file) {
     const message = String(error.message || '').replaceAll(token, '[redacted]').slice(0, 300);
     console.warn('Meta upload error', JSON.stringify({ path, phase: fields.upload_phase, http: response.status, code: error.code, subcode: error.error_subcode, message }));
     await metaLogError({ path: `${path} (${fields.upload_phase})`, code: error.code, subcode: error.error_subcode, message, usage });
-    const throttled = META_THROTTLE_HINTS[error.code] || (error.code === 80004 && 'Meta (#80004): ad account đang bị giới hạn số lần gọi API. Đợi vài phút rồi thử lại.');
+    const throttled = META_THROTTLE_HINTS[error.code] || (error.code === 80004 && 'Meta (#80004): this ad account is being rate-limited. Wait a few minutes and try again.');
     if (throttled) throw metaThrottle(throttled, usage);
     const detail = String(error.error_user_msg || error.message || 'Meta rejected this upload.').replaceAll(token, '[redacted]').slice(0, 450);
     throw metaError(detail, error.code === 190 ? 401 : response.status === 429 ? 429 : response.status >= 500 ? 502 : 400);

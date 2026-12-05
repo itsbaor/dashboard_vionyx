@@ -127,7 +127,7 @@ const campaignsPanel = (() => {
     } catch (error) {
       if (seq !== metaSeq) return;
       metaState = 'error';
-      metaError = error.status === 401 ? 'Meta is not connected: numbers are shown, but on/off, budget and duplicate need the team Meta token.' : error.message;
+      metaError = error.status === 401 ? 'Meta is not connected: numbers are shown, but on/off, budget and duplicate need the team Meta token.' : error.message + ' Press Refresh to try again.';
     }
     render();
   }
@@ -235,7 +235,7 @@ const campaignsPanel = (() => {
     let html = `<tr class="cmp-row" data-path="${esc(row.key)}" data-key="${esc(row.key)}">
 <td class="cmp-check">${canAct ? `<input type="checkbox" data-pick="${esc(row.key)}"${picked.has(row.key) ? ' checked' : ''} aria-label="Select ${esc(row.name)}">` : ''}</td>
 <td class="cmp-name"><div class="cmp-name-line">${hasSets ? `<button type="button" class="cmp-expand" data-expand="${esc(row.key)}" aria-expanded="${expanded.has(row.key)}" title="Ad sets">${expanded.has(row.key) ? '▾' : '▸'}</button>` : ''}<span class="cmp-name-text">${esc(row.name)}</span>${row.network !== 'Meta' ? `<span class="cmp-net">${esc(row.network)}</span>` : ''}</div><span class="cmp-meta">${esc(sub)}</span></td>
-<td>${meta ? switchHtml('campaign', meta, row.key) : `<span class="cmp-muted"${noAccess.has(row.id) ? ' title="The team Meta token cannot reach this ad account. Share it with the system user in Business Manager."' : ''}>${row.network === 'Meta' ? (metaState === 'loading' ? 'Loading…' : noAccess.has(row.id) ? 'No access' : '…') : 'View only'}</span>`}</td>
+<td>${meta ? switchHtml('campaign', meta, row.key) : `<span class="cmp-muted"${noAccess.has(row.id) ? ' title="The team Meta token cannot reach this ad account. Share it with the system user in Business Manager."' : ''}>${row.network === 'Meta' ? (metaState === 'loading' ? 'Loading…' : noAccess.has(row.id) ? 'No access' : metaError ? '—' : 'Not found') : 'View only'}</span>`}</td>
 <td class="right">${campaignBudget(row)}</td>
 <td class="right">${money(row.spend)}</td><td class="right">${compact(row.installs)}</td><td class="right">${row.installs ? money(row.cpi) : '—'}</td>
 <td class="right">${money(row.revenue)}</td><td class="right ${profitClass}">${money(row.profit)}</td><td class="right">${row.spend ? (row.roas * 100).toFixed(1) + '%' : '—'}</td>
@@ -447,7 +447,6 @@ const campaignsPanel = (() => {
   });
   for (const id of ['cmpApp', 'cmpOwner', 'cmpNet', 'cmpStatus']) el(id).onchange = render;
   el('cmpSearch').oninput = render;
-  el('cmpRefresh').onclick = () => open(true);
   el('cmpNew').onclick = () => metaPanel.create();
   tablePager('cmpBody', { top: tr => tr.classList.contains('cmp-row') });
 

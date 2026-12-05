@@ -77,7 +77,7 @@
   .ml-sub{margin:0;color:var(--muted,#8290a5);font-size:13px}
   .ml-dialog{width:min(620px,calc(100vw - 24px));max-height:calc(100vh - 40px);padding:0;border:0;border-radius:14px;box-shadow:0 24px 60px #0c152540}
   .ml-qrow small[data-wait="true"]{color:#b7791f}
-  .ml-transit{margin:8px 0 0;font-size:12.5px;color:var(--muted,#8290a5)}.ml-transit b{color:#b7791f}
+
   .ml-keep{display:block;font-size:11.5px;color:var(--muted,#8290a5)}
   .ml-dialog .btn:disabled{opacity:.45;cursor:not-allowed;filter:grayscale(.3);box-shadow:none}
   .ml-dialog::backdrop{background:#0c152566}
@@ -105,50 +105,49 @@
 <section class="view" id="media-library">
   <section class="ml-card">
     <label class="ml-drop" id="media-drop" for="media-input">
-      <b>Kéo thả video / ảnh vào đây, hoặc bấm để chọn file</b>
-      <small>MP4, MOV tối đa 4 GB · JPG, PNG tối đa 30 MB · chọn nhiều file cùng lúc được</small>
+      <b>Drop videos or images here, or click to choose files</b>
+      <small>MP4, MOV up to 4 GB · JPG, PNG up to 30 MB · multiple files OK</small>
       <input id="media-input" type="file" accept="video/mp4,video/quicktime,image/jpeg,image/png" multiple>
     </label>
     <div class="ml-auto">
-      <span class="ml-auto-label">Up xong copy luôn sang:</span>
-      <span class="ml-auto-list" id="media-auto-list">Không, chỉ lưu vào thư viện</span>
-      <button class="btn" type="button" id="media-auto-pick">Chọn ad account</button>
-      <button class="btn" type="button" id="media-auto-clear" hidden>Bỏ</button>
+      <span class="ml-auto-label">After upload, copy to:</span>
+      <span class="ml-auto-list" id="media-auto-list">None, library only</span>
+      <button class="btn" type="button" id="media-auto-pick">Choose ad accounts</button>
+      <button class="btn" type="button" id="media-auto-clear" hidden>Clear</button>
     </div>
-    <p class="ml-transit">Tool là trạm trung chuyển: file gốc giữ <b>48 giờ</b> để copy sang ad account rồi tự xoá. Video vẫn nằm trên các acc đã copy; file chưa copy sang acc nào sẽ bị xoá hẳn.</p>
     <div class="ml-queue" id="media-queue" aria-live="polite"></div>
   </section>
   <section class="ml-card">
     <div class="ml-filters">
-      <input id="media-search" type="search" placeholder="Tìm theo tên file…" aria-label="Tìm theo tên file" autocomplete="off">
-      <select id="media-kind" aria-label="Loại file"><option value="all">Tất cả</option><option value="video">Video</option><option value="image">Ảnh</option></select>
-      <select id="media-owner" aria-label="Người up"><option value="all">Cả team</option><option value="me">Của tôi</option></select>
-      <select id="media-sort" aria-label="Sắp xếp"><option value="new">Mới nhất</option><option value="old">Cũ nhất</option><option value="big">Nặng nhất</option><option value="name">Tên A–Z</option></select>
-      <button class="btn" type="button" id="media-select-all">Chọn tất cả</button>
+      <input id="media-search" type="search" placeholder="Search by file name…" aria-label="Search by file name" autocomplete="off">
+      <select id="media-kind" aria-label="File type"><option value="all">All</option><option value="video">Video</option><option value="image">Image</option></select>
+      <select id="media-owner" aria-label="Uploader"><option value="all">Whole team</option><option value="me">Mine</option></select>
+      <select id="media-sort" aria-label="Sort"><option value="new">Newest</option><option value="old">Oldest</option><option value="big">Largest</option><option value="name">Name A–Z</option></select>
+      <button class="btn" type="button" id="media-select-all">Select all</button>
       <span class="ml-stats" id="media-stats"></span>
     </div>
     <p class="ml-feedback" id="media-feedback" role="status"></p>
     <div class="ml-grid" id="media-grid"></div>
     <div class="ml-bar" id="media-bar" hidden>
       <b id="media-count"></b>
-      <button class="btn primary" type="button" id="media-copy-btn">Copy sang ad account</button>
-      <button class="btn" type="button" id="media-download">Tải về</button>
-      <button class="btn ml-danger" type="button" id="media-delete">Xoá</button>
-      <button class="btn" type="button" id="media-clear">Bỏ chọn</button>
+      <button class="btn primary" type="button" id="media-copy-btn">Copy to ad accounts</button>
+      <button class="btn" type="button" id="media-download">Download</button>
+      <button class="btn ml-danger" type="button" id="media-delete">Delete</button>
+      <button class="btn" type="button" id="media-clear">Deselect</button>
     </div>
   </section>
   <aside class="ml-drawer" id="media-drawer" hidden aria-labelledby="media-drawer-title">
-    <header><h3 id="media-drawer-title"></h3><button class="ml-x" type="button" id="media-drawer-close" aria-label="Đóng">×</button></header>
+    <header><h3 id="media-drawer-title"></h3><button class="ml-x" type="button" id="media-drawer-close" aria-label="Close">×</button></header>
     <div class="ml-drawer-body" id="media-drawer-body"></div>
   </aside>
   <dialog class="ml-dialog" id="media-copy" aria-labelledby="media-copy-title">
     <form method="dialog">
-      <header><h3 id="media-copy-title">Copy sang ad account</h3><p class="ml-sub">Chọn một hoặc nhiều ad account. Acc đã có file sẽ hiện "Đã có", copy lại cũng không tốn thêm.</p></header>
-      <input class="ml-acc-search" id="media-acc-search" type="search" placeholder="Tìm ad account theo tên hoặc ID…" aria-label="Tìm ad account" autocomplete="off">
+      <header><h3 id="media-copy-title">Copy to ad accounts</h3><p class="ml-sub">Pick one or more ad accounts. Accounts that already have the file show "Already there"; copying again costs nothing.</p></header>
+      <input class="ml-acc-search" id="media-acc-search" type="search" placeholder="Search ad accounts by name or ID…" aria-label="Search ad accounts" autocomplete="off">
       <div class="ml-acc-list" id="media-acc-list"></div>
       <div class="ml-copy-progress" id="media-copy-progress" aria-live="polite"></div>
       <p class="ml-copy-status" id="media-copy-status" role="status"></p>
-      <footer><span id="media-copy-summary"></span><button class="btn" type="button" id="media-copy-cancel">Đóng</button><button class="btn primary" type="button" id="media-copy-start">Bắt đầu copy</button></footer>
+      <footer><span id="media-copy-summary"></span><button class="btn" type="button" id="media-copy-cancel">Close</button><button class="btn primary" type="button" id="media-copy-start">Start copy</button></footer>
     </form>
   </dialog>
 </section>

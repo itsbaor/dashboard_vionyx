@@ -347,7 +347,7 @@ assert.match(html, /data-view="meta-campaigns"/);
 assert.match(html, /id="meta-tree"/);
 assert.match(html, /id="meta-editor-dialog"/);
 assert.equal([...html.matchAll(/<fieldset data-level="(campaign|adset)"/g)].length, 4);
-assert.match(html, /role="tab" aria-selected="false" aria-controls="meta-guide-panel"[^>]*>Hướng dẫn lấy token/);
+assert.match(html, /role="tab" aria-selected="false" aria-controls="meta-guide-panel"[^>]*>How to get a token/);
 assert.match(html, /id="meta-campaigns"[\s\S]*?<\/section>\s*<p class="foot">[\s\S]*?<\/p><\/div>\s*<\/main>/);
 assert.match(html, /\$\('\.content'\)\.dataset\.currentView=view/);
 new vm.Script(html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1]);

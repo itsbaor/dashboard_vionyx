@@ -234,27 +234,27 @@
   <section class="card meta-card" id="meta-connection-card">
     <div class="meta-top"><h2>Meta connection</h2><button class="btn" type="button" id="meta-disconnect" hidden>Disconnect</button></div>
     <div id="meta-entry">
-      <div class="meta-connection-tabs" id="meta-connection-tabs" role="tablist" aria-label="Kết nối tài khoản Meta">
-        <button id="meta-connect-tab" class="btn" type="button" role="tab" aria-selected="true" aria-controls="meta-connect-panel">Kết nối Meta</button>
-        <button id="meta-guide-tab" class="btn" type="button" role="tab" aria-selected="false" aria-controls="meta-guide-panel" tabindex="-1">Hướng dẫn lấy token</button>
+      <div class="meta-connection-tabs" id="meta-connection-tabs" role="tablist" aria-label="Meta account connection">
+        <button id="meta-connect-tab" class="btn" type="button" role="tab" aria-selected="true" aria-controls="meta-connect-panel">Connect Meta</button>
+        <button id="meta-guide-tab" class="btn" type="button" role="tab" aria-selected="false" aria-controls="meta-guide-panel" tabindex="-1">How to get a token</button>
       </div>
       <div id="meta-connect-panel" role="tabpanel" aria-labelledby="meta-connect-tab">
         <form id="meta-connect">
-          <p class="meta-note">Mỗi UA dùng token của tài khoản Meta có quyền quản lý tài khoản quảng cáo và Page được giao.</p>
+          <p class="meta-note">Each UA uses a token from a Meta account that can manage their assigned ad accounts and Pages.</p>
           <label class="meta-field">Meta user access token<input type="password" id="meta-token" required autocomplete="off" spellcheck="false" maxlength="1700"></label>
           <div class="meta-buttons" style="margin-top:12px"><button class="btn primary" type="submit">Connect Meta</button></div>
         </form>
       </div>
-      <div id="meta-guide-panel" class="meta-token-guide" role="tabpanel" aria-labelledby="meta-guide-tab" tabindex="0" lang="vi" hidden>
+      <div id="meta-guide-panel" class="meta-token-guide" role="tabpanel" aria-labelledby="meta-guide-tab" tabindex="0" hidden>
         <ol>
-          <li>Mở <a href="https://developers.facebook.com/tools/explorer/" target="_blank" rel="noopener noreferrer">Meta Graph API Explorer</a> và đăng nhập bằng tài khoản Facebook dùng để quản lý quảng cáo.</li>
-          <li>Ở mục <strong>Meta App</strong>, chọn app của công ty mà quản trị viên đã cấp quyền cho bạn, không dùng app mặc định "Graph API Explorer" vì app đó dễ chạm giới hạn gọi API (lỗi #4). Trong <strong>User or Page</strong>, chọn <strong>User Token</strong>.</li>
-          <li>Trong <strong>Permissions</strong>, thêm <code>ads_management</code> để quản lý camp. Thêm <code>pages_show_list</code> nếu cần chọn Page khi tạo quảng cáo.</li>
-          <li>Bấm <strong>Generate Access Token</strong> và cấp quyền trên Meta. Sao chép token, quay lại tab <strong>Kết nối Meta</strong>, dán vào ô nhập rồi bấm <strong>Connect Meta</strong>.</li>
+          <li>Open <a href="https://developers.facebook.com/tools/explorer/" target="_blank" rel="noopener noreferrer">Meta Graph API Explorer</a> and sign in with the Facebook account you use to manage ads.</li>
+          <li>Under <strong>Meta App</strong>, pick the company app an admin has given you access to. Avoid the default "Graph API Explorer" app: it hits API rate limits easily (error #4). Under <strong>User or Page</strong>, choose <strong>User Token</strong>.</li>
+          <li>In <strong>Permissions</strong>, add <code>ads_management</code> to manage campaigns. Add <code>pages_show_list</code> if you need to pick a Page when creating ads.</li>
+          <li>Click <strong>Generate Access Token</strong> and grant the permissions on Meta. Copy the token, go back to the <strong>Connect Meta</strong> tab, paste it into the field and click <strong>Connect Meta</strong>.</li>
         </ol>
-        <p>Nếu không thấy Meta App, tài khoản quảng cáo hoặc Page cần dùng, hãy nhờ quản trị viên Meta kiểm tra quyền. Nếu token hết hạn, tạo token mới và kết nối lại.</p>
-        <p>Chỉ dán token vào ô kết nối trên Vionyx Dashboard. Tránh gửi token qua chat hoặc chụp ảnh khi token đang hiển thị.</p>
-        <a href="https://developers.facebook.com/docs/graph-api/guides/explorer/" target="_blank" rel="noopener noreferrer">Xem tài liệu chính thức của Meta</a>
+        <p>If you can't see the Meta App, ad account or Page you need, ask your Meta admin to check your permissions. If the token expires, generate a new one and reconnect.</p>
+        <p>Only paste the token into the connect field on Vionyx Dashboard. Never send it over chat or screenshot it while it's visible.</p>
+        <a href="https://developers.facebook.com/docs/graph-api/guides/explorer/" target="_blank" rel="noopener noreferrer">Read Meta's official docs</a>
       </div>
     </div>
   </section>
@@ -351,7 +351,7 @@
               <legend tabindex="-1">Campaign</legend>
               <div class="meta-grid">
                 <label class="meta-span"><span class="mb-name-head">Campaign name <span class="mb-auto"><input type="checkbox" id="meta-auto-name"> Auto-generate</span></span><input name="name" required maxlength="180"><span class="mb-pattern" id="meta-pattern-row" hidden>Pattern <input id="meta-name-pattern" spellcheck="false" aria-label="Campaign name pattern"> <small>{app} {geo} {goal} {account} {date} {n}</small></span></label>
-                <label class="meta-span">App in this ad account<select id="meta-app-pick" aria-describedby="meta-app-note"><option value="">Select an ad account first</option></select><span id="meta-app-note" class="meta-note">Chọn app để tự điền Meta App ID và Google Play URL. Không thấy app thì vẫn nhập tay bên dưới.</span></label>
+                <label class="meta-span">App in this ad account<select id="meta-app-pick" aria-describedby="meta-app-note"><option value="">Select an ad account first</option></select><span id="meta-app-note" class="meta-note">Pick an app to fill in the Meta App ID and Google Play URL. If it isn't listed, enter them manually below.</span></label>
                 <label>Meta App ID<input name="appId" inputmode="numeric" pattern="[0-9]{5,32}" required></label>
                 <label>Google Play URL<input name="storeUrl" type="url" required placeholder="https://play.google.com/store/apps/details?id=…"></label>
                 <label>Budget level<select name="budgetLevel"><option value="adset">Ad set (ABO)</option><option value="campaign">Campaign (CBO)</option></select></label>

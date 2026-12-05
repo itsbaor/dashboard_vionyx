@@ -183,8 +183,8 @@ const metaPanel = (() => {
       message('');
       if (session.team_error) {
         message(session.team_error === 'expired'
-          ? 'Token Meta chung của team đã hết hạn hoặc bị thu hồi. Báo admin cập nhật token team; trong lúc chờ có thể dùng token cá nhân bên dưới.'
-          : 'Token Meta chung của team thiếu quyền ads_management. Báo admin cấp lại token team; trong lúc chờ có thể dùng token cá nhân bên dưới.', true);
+          ? "The team's shared Meta token has expired or been revoked. Ask an admin to update it; meanwhile you can use a personal token below."
+          : "The team's shared Meta token lacks the ads_management permission. Ask an admin to re-grant it; meanwhile you can use a personal token below.", true);
       }
     } else message(session.shared ? '' : 'Connected as ' + session.name + '.');
   }
