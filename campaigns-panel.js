@@ -6,7 +6,7 @@ const campaignsPanel = (() => {
   const body = el('cmpBody');
   let numbers = null, numbersKey = '', numbersSeq = 0;
   let metaState = 'idle', metaError = '', metaFailed = [], metaSeq = 0;
-  const metaInfo = new Map(), asked = new Set(), noAccess = new Set(), expanded = new Set(), picked = new Set(), busyIds = new Set();
+  const metaInfo = new Map(), asked = new Set(), noAccess = new Set(), tries = new Map(), expanded = new Set(), picked = new Set(), busyIds = new Set();
   let rows = [], shown = [], sort = { key: 'spend', dir: -1 }, editing = '', editOwner = '', bulkRunning = false;
 
   const idOf = label => (String(label || '').match(/\((\d{6,})\)\s*$/) || [])[1] || '';
@@ -79,6 +79,8 @@ const campaignsPanel = (() => {
         const data = await metaApi('overview', { ids: ids.join(',') });
         for (const row of data.rows) metaInfo.set(row.id, row);
         for (const id of data.missing || []) noAccess.add(id);
+        // IDs the server had no room for this time are asked again (at most three times).
+        for (const id of ids) if (!noAccess.has(id) && !metaInfo.has(id) && (tries.set(id, (tries.get(id) || 0) + 1).get(id) < 3)) asked.delete(id);
         render();
       } catch {}
     }, 150);

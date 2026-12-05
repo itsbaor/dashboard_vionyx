@@ -419,7 +419,7 @@ async function metaPool(items, limit, fn) {
 const META_LIVE_STATUSES = ['ACTIVE', 'IN_PROCESS', 'WITH_ISSUES'];
 const META_OVERVIEW_FIELDS = 'id,name,status,effective_status,daily_budget,lifetime_budget,bid_strategy,account_id,created_time,'
   + 'adsets.limit(25){id,name,status,effective_status,daily_budget,lifetime_budget,bid_strategy,bid_amount}';
-const metaOverviewCache = new Map();
+const metaOverviewCache = new Map(), metaNoAccess = new Map();
 async function metaKeyed(token, prefix) {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('vionyx-' + prefix + ':' + token)));
   return prefix + ':' + [...digest.slice(0, 12)].map(byte => byte.toString(16).padStart(2, '0')).join('');
@@ -499,12 +499,17 @@ async function metaOverview(env, token, params) {
     const { urls, owners } = metaIdRequests(found, byId);
     // Campaigns the spend sync never saw (its token reads fewer accounts) are read one by one.
     const known = new Set(found.map(row => String(row.campaign_id)));
-    const direct = ids.filter(id => !known.has(id)).slice(0, 100);
+    for (const [id, until] of metaNoAccess) if (until < Date.now()) metaNoAccess.delete(id);
+    const direct = ids.filter(id => !known.has(id) && !metaNoAccess.has(id)).slice(0, 100);
     const answers = await metaBatch(token, [...urls, ...direct.map(id => `${id}?fields=${encodeURIComponent(META_OVERVIEW_FIELDS)}`)], true);
     const rows = answers.flatMap((answer, index) => index < urls.length
       ? (answer.data || []).map(item => metaOverviewRow(item, owners[index]))
       : answer.node && byId.has('act_' + answer.node.account_id) ? [metaOverviewRow(answer.node, byId.get('act_' + answer.node.account_id))] : []);
-    return { rows, missing: ids.filter(id => !rows.some(row => row.id === id)) };
+    // Only IDs actually asked count as unreachable; the rest are asked on a later call.
+    const asked = new Set([...known, ...direct, ...ids.filter(id => metaNoAccess.has(id))]);
+    const missing = ids.filter(id => asked.has(id) && !rows.some(row => row.id === id));
+    for (const id of missing) metaNoAccess.set(id, Date.now() + 6 * 3600000);
+    return { rows, missing };
   }
   const fresh = params.get('fresh') === '1';
   return metaCached(await metaKeyed(token, 'overview'), 180000, async () => {
