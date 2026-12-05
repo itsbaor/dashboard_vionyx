@@ -22,6 +22,7 @@ const idByEdge = { campaigns: '100002', adsets: '100003', adcreatives: '100004',
 const success = data => Response.json(data);
 const expiredToken = () => Response.json({ error: { code: 190, message: 'Error validating access token.' } }, { status: 400 });
 let rejectCreative = false;
+const batchCalls = [];
 let identityFailure;
 let teamExpired = false, teamThrottled = false;
 
@@ -38,6 +39,18 @@ globalThis.fetch = async (resource, options = {}) => {
   if (bearer === teamToken && teamThrottled) return Response.json({ error: { code: 4, message: 'Application request limit reached' } }, { status: 400 });
   if (bearer !== token && path === 'me') return success({ id: '200002', name: 'Fixture system user' });
   if (bearer === readOnlyToken && path === 'me/permissions') return success({ data: [{ permission: 'ads_read', status: 'granted' }] });
+  if (options.method === 'POST' && path === '') {
+    // Graph batch request: one answer per relative request.
+    const batch = JSON.parse(Object.fromEntries(options.body).batch);
+    batchCalls.push(batch.map(item => item.relative_url));
+    return success(batch.map(item => {
+      const relative = new URL(item.relative_url, 'https://graph.facebook.com/v27.0/');
+      const edge = relative.pathname.replace(/^\/v\d+\.\d+\//, '');
+      if (edge !== account + '/campaigns') return { code: 400, body: JSON.stringify({ error: { message: 'Ad account disabled' } }) };
+      return { code: 200, body: JSON.stringify({ data: [{ id: '120000001', name: 'VIO_V27 TH live', status: 'ACTIVE', effective_status: 'ACTIVE', daily_budget: '', account_id: '100001',
+        adsets: { data: [{ id: '120000002', name: 'VIO_V27 TH live', status: 'ACTIVE', effective_status: 'ACTIVE', daily_budget: '500000' }] } }] }) };
+    }));
+  }
   if (options.method === 'POST') {
     const body = Object.fromEntries(options.body);
     events.push({ path, body });
@@ -72,7 +85,11 @@ globalThis.fetch = async (resource, options = {}) => {
   }
   if (path === 'me') return identityFailure?.() || success({ id: '200001', name: 'Fixture UA' });
   if (path === 'me/permissions') return success({ data: [{ permission: 'ads_management', status: 'granted' }] });
-  if (path === 'me/adaccounts') return success({ data: [{ id: account, name: 'Fixture account', currency: 'VND', account_status: 1 }] });
+  if (path === 'me/adaccounts') return success({ data: [{ id: account, name: 'Fixture account', currency: 'VND', account_status: 1 }, { id: 'act_100009', name: 'Broken account', currency: 'USD', account_status: 1 }, { id: 'act_100008', name: 'Closed', currency: 'USD', account_status: 2 }] });
+  if (path === 'search') {
+    assert.equal(url.searchParams.get('type'), 'adlocale');
+    return success({ data: [{ key: 24, name: 'English (UK)' }, { key: 1001, name: 'English (All)' }, { key: 6, name: 'English (US)' }] });
+  }
   if ([account, 'act_999999'].includes(path)) return success({ id: path, currency: 'VND', account_status: 1 });
   if (path === '300001') return success({ id: path });
   if (path === account + '/advertisable_applications') {
@@ -263,6 +280,32 @@ const failedVideo = await call('/api/meta/create', { cookies, data: { ...videoIn
 assert.equal(failedVideo.status, 409);
 assert.match(await failedVideo.text(), /could not process 1 video \(400003\)/);
 assert.equal((await call('/api/meta/video-status?account=' + account + '&ids=', { cookies })).status, 400);
+
+// Campaigns screen: live campaigns of every active account in Graph batch calls, failures listed per account.
+const overview = await (await call('/api/meta/overview', { cookies })).json();
+assert.equal(overview.accounts, 2);
+assert.deepEqual(overview.rows.map(row => [row.id, row.account, row.account_name, row.currency, row.adsets[0].daily_budget]), [['120000001', account, 'Fixture account', 'VND', '500000']]);
+assert.deepEqual(overview.failed.map(item => [item.account, item.error]), [['act_100009', 'Ad account disabled']]);
+assert.equal(batchCalls.length, 1);
+assert.match(batchCalls[0][0], /effective_status=%5B%22ACTIVE%22/);
+// Cached for a few minutes; a forced refresh inside 30 seconds reuses the answer too.
+await call('/api/meta/overview?fresh=1', { cookies });
+assert.equal(batchCalls.length, 1);
+assert.deepEqual(await (await call('/api/meta/overview?ids=123456789,abc', { cookies })).json(), { rows: [], missing: ['123456789'] });
+const locales = await (await call('/api/meta/locales', { cookies })).json();
+assert.deepEqual(locales.rows.map(row => row.key), [1001, 24, 6]);
+// Ads keep their media file names; the ad set keeps the campaign name; languages go into targeting.
+const beforeNamed = events.length;
+const named = await call('/api/meta/create', { cookies, data: { ...input, requestId: crypto.randomUUID(), imageHashes: ['1234567890abcdef', 'abcdef1234567890'], creativeNames: ['Hook A.png', 'Hook B.png'], locales: [1001, 24] } });
+assert.equal(named.status, 201);
+const namedEvents = events.slice(beforeNamed);
+assert.equal(namedEvents.find(event => event.path.endsWith('/adsets')).body.name, input.name);
+assert.deepEqual(JSON.parse(namedEvents.find(event => event.path.endsWith('/adsets')).body.targeting).locales, [1001, 24]);
+assert.deepEqual(namedEvents.filter(event => event.path.endsWith('/adcreatives')).map(event => event.body.name).sort(), ['Hook A.png', 'Hook B.png']);
+assert.deepEqual(namedEvents.filter(event => event.path.endsWith('/ads')).map(event => event.body.name).sort(), ['Hook A.png', 'Hook B.png']);
+const source = await (await call('/api/meta/source?account=' + account + '&id=100002', { cookies })).json();
+assert.equal(source.campaign.id, '100002');
+assert.deepEqual(source.ads, []);
 
 teamExpired = true;
 const expired = await call('/api/meta/accounts', { cookies: dashboardCookie, environment: teamEnv });

@@ -286,8 +286,11 @@ function metaAndroidApp(app) {
 
 function metaCampaignSpec(form) {
   const name = metaText(form.name, 200, 'campaign name');
-  const adsetName = metaText(form.adsetName, 200, 'ad set name', true) || name + ' | Ad set';
-  const adName = metaText(form.adName, 200, 'ad name', true) || name + ' | Ad';
+  const adsetName = metaText(form.adsetName, 200, 'ad set name', true) || name;
+  const adName = metaText(form.adName, 200, 'ad name', true);
+  // Each ad is named after its media file (as in the library), so a winning ad can be found again by file.
+  const fileNames = Array.isArray(form.creativeNames) ? form.creativeNames.map(item => String(item ?? '').trim().slice(0, 200)) : [];
+  const nameAt = (index, total) => adName ? (total > 1 ? `${adName} | ${index + 1}` : adName) : fileNames[index] || (total > 1 ? `${name} | ${index + 1}` : name);
   const goal = String(form.goal);
   const appId = metaId(form.appId);
   if (!appId || !META_GOALS.has(goal)) throw metaError('Select an app and a supported performance goal.');
@@ -312,11 +315,14 @@ function metaCampaignSpec(form) {
   if (categories.some(item => !META_CATEGORY.has(item))) throw metaError('Invalid special ad category.');
   const gender = String(form.gender || '');
   if (!['', '1', '2'].includes(gender)) throw metaError('Invalid gender targeting.');
+  const locales = metaList(form.locales).map(Number);
+  if (locales.length > 50 || locales.some(item => !Number.isInteger(item) || item <= 0)) throw metaError('Invalid language selection.');
   const targeting = {
     geo_locations: countries.length ? { countries } : { country_groups: ['worldwide'] },
     ...(excludedCountries.length && { excluded_geo_locations: { countries: excludedCountries } }),
     age_min: min, age_max: max, user_os: ['Android'], device_platforms: ['mobile'],
     ...(gender && { genders: [Number(gender)] }),
+    ...(locales.length && { locales }),
     ...(placements.length && { publisher_platforms: placements }),
     ...(form.advantageAudience === true && { targeting_automation: { advantage_audience: 1 } })
   };
@@ -381,14 +387,151 @@ function metaCampaignSpec(form) {
       const imageHash = String(form.thumbnailHash || '');
       if (!videos.length || videos.length > 20 || videos.some(video => !video)) throw metaError('Select between 1 and 20 videos.');
       if (imageHash && !/^[a-f0-9]{16,64}$/i.test(imageHash)) throw metaError('Choose a valid thumbnail image.');
-      creatives = videos.map((video, index) => ({ name: `${adName} | Creative ${index + 1}`, object_story_spec: { ...story, video_data: { video_id: video, ...(imageHash && { image_hash: imageHash }), message, title: headline, link_description: description, call_to_action: callToAction } } }));
+      creatives = videos.map((video, index) => ({ name: nameAt(index, videos.length), object_story_spec: { ...story, video_data: { video_id: video, ...(imageHash && { image_hash: imageHash }), message, title: headline, link_description: description, call_to_action: callToAction } } }));
     } else if (form.media === 'image') {
       const hashes = metaList(form.imageHashes).filter(hash => /^[a-f0-9]{16,64}$/i.test(hash));
       if (!hashes.length || hashes.length > 20) throw metaError('Select between 1 and 20 image assets.');
-      creatives = hashes.map((hash, index) => ({ name: `${adName} | Creative ${index + 1}`, object_story_spec: { ...story, link_data: { image_hash: hash, link: store.toString(), message, name: headline, description, call_to_action: callToAction } } }));
+      creatives = hashes.map((hash, index) => ({ name: nameAt(index, hashes.length), object_story_spec: { ...story, link_data: { image_hash: hash, link: store.toString(), message, name: headline, description, call_to_action: callToAction } } }));
     } else throw metaError('Select a creative format.');
   }
-  return { campaign, adset, adName, creatives, creativeId: form.media === 'existing' ? creativeId : '', videos: form.media === 'video' ? metaList(form.videoIds).map(metaId) : [] };
+  return { campaign, adset, adName: adName || name, nameAt, creatives, creativeId: form.media === 'existing' ? creativeId : '', videos: form.media === 'video' ? metaList(form.videoIds).map(metaId) : [] };
+}
+
+// Runs fn over items with at most `limit` in flight; results keep the input order. Every started call is
+// awaited before the first error is thrown, so `created` lists everything that reached Meta.
+async function metaPool(items, limit, fn) {
+  const results = new Array(items.length);
+  let next = 0, failure = null;
+  const worker = async () => {
+    while (next < items.length && !failure) {
+      const index = next++;
+      try { results[index] = await fn(items[index], index); } catch (error) { failure ||= error; }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  if (failure) throw failure;
+  return results;
+}
+
+// --- Campaigns screen: every campaign the team token can reach, across all ad accounts ---------------------
+// Accounts are listed once (30 min). Live campaigns come from each account's /campaigns edge through Graph batch
+// requests (50 per call), which count against each ad account's own limit rather than the app's hourly limit.
+const META_LIVE_STATUSES = ['ACTIVE', 'IN_PROCESS', 'WITH_ISSUES'];
+const META_OVERVIEW_FIELDS = 'id,name,status,effective_status,daily_budget,lifetime_budget,bid_strategy,account_id,created_time,'
+  + 'adsets.limit(25){id,name,status,effective_status,daily_budget,lifetime_budget,bid_strategy,bid_amount}';
+const metaOverviewCache = new Map();
+async function metaKeyed(token, prefix) {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('vionyx-' + prefix + ':' + token)));
+  return prefix + ':' + [...digest.slice(0, 12)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+}
+async function metaCached(key, ttl, load, fresh = false) {
+  const hit = metaOverviewCache.get(key);
+  // A forced refresh still reuses an answer under 30 seconds old.
+  if (hit?.value && hit.until > Date.now() && (!fresh || hit.until - ttl > Date.now() - 30000)) return hit.value;
+  if (hit?.pending) return hit.pending;
+  const pending = load();
+  metaOverviewCache.set(key, { ...hit, pending });
+  try {
+    const value = await pending;
+    metaOverviewCache.set(key, { value, until: Date.now() + ttl });
+    return value;
+  } catch (error) {
+    if (hit?.value) metaOverviewCache.set(key, hit); else metaOverviewCache.delete(key);
+    throw error;
+  }
+}
+async function metaAllAccounts(token) {
+  return metaCached(await metaKeyed(token, 'accounts'), 1800000, async () => {
+    const rows = [];
+    let after = '';
+    for (let page = 0; page < 20; page++) {
+      const batch = await metaEdge(token, 'me/adaccounts', 'id,name,account_status,currency,timezone_name', after);
+      rows.push(...batch.rows);
+      if (!batch.next || batch.next === after) break;
+      after = batch.next;
+    }
+    return rows;
+  });
+}
+async function metaBatch(token, urls) {
+  const chunks = [];
+  for (let index = 0; index < urls.length; index += 50) chunks.push(urls.slice(index, index + 50));
+  const answers = await metaPool(chunks, 4, chunk => metaGraph(token, '', {
+    body: { batch: chunk.map(relative => ({ method: 'GET', relative_url: relative })), include_headers: false }, timeout: 45000
+  }).then(result => Array.isArray(result) ? result : [], error => chunk.map(() => ({ code: error.status || 502, body: JSON.stringify({ error: { message: error.message } }) }))));
+  return answers.flat().map(item => {
+    let body = {};
+    try { body = JSON.parse(item?.body || '{}'); } catch {}
+    return item?.code === 200 && !body.error ? { data: body.data || [] } : { error: String(body.error?.message || 'Meta did not answer for this account.').slice(0, 200) };
+  });
+}
+function metaOverviewRow(item, account) {
+  return {
+    id: String(item.id), name: item.name || '', status: item.status || '', effective_status: item.effective_status || '',
+    daily_budget: item.daily_budget || '', lifetime_budget: item.lifetime_budget || '', bid_strategy: item.bid_strategy || '',
+    created_time: item.created_time || '', account: account.id, account_name: account.name || account.id, currency: account.currency || 'USD',
+    adsets: (item.adsets?.data || []).map(set => ({
+      id: String(set.id), name: set.name || '', status: set.status || '', effective_status: set.effective_status || '',
+      daily_budget: set.daily_budget || '', lifetime_budget: set.lifetime_budget || '', bid_strategy: set.bid_strategy || '', bid_amount: set.bid_amount || ''
+    }))
+  };
+}
+async function metaOverview(env, token, params) {
+  const accounts = (await metaAllAccounts(token)).filter(account => Number(account.account_status) === 1);
+  const byId = new Map(accounts.map(account => [account.id, account]));
+  const ids = [...new Set(String(params.get('ids') || '').split(','))].map(metaId).filter(Boolean).slice(0, 300);
+  if (ids.length) {
+    // Campaigns outside the live list (paused, but with numbers in the chosen period): their ad account comes
+    // from the Meta spend sync, then each account is asked for exactly those IDs.
+    const found = env.DB ? await env.DB.prepare(`SELECT account_id, campaign_id FROM meta_spend_campaign WHERE campaign_id IN (${ids.map(() => '?').join(',')})`)
+      .bind(...ids).all().then(result => result.results || []).catch(() => []) : [];
+    const groups = new Map();
+    for (const row of found) if (byId.has(row.account_id)) groups.set(row.account_id, [...(groups.get(row.account_id) || []), String(row.campaign_id)]);
+    const urls = [], owners = [];
+    for (const [account, list] of groups) for (let index = 0; index < list.length; index += 50) {
+      urls.push(`${account}/campaigns?fields=${encodeURIComponent(META_OVERVIEW_FIELDS)}&limit=50&filtering=${encodeURIComponent(JSON.stringify([{ field: 'id', operator: 'IN', value: list.slice(index, index + 50) }]))}`);
+      owners.push(byId.get(account));
+    }
+    const answers = await metaBatch(token, urls);
+    const rows = answers.flatMap((answer, index) => (answer.data || []).map(item => metaOverviewRow(item, owners[index])));
+    return { rows, missing: ids.filter(id => !rows.some(row => row.id === id)) };
+  }
+  const fresh = params.get('fresh') === '1';
+  return metaCached(await metaKeyed(token, 'overview'), 180000, async () => {
+    const live = encodeURIComponent(JSON.stringify(META_LIVE_STATUSES));
+    const answers = await metaBatch(token, accounts.map(account => `${account.id}/campaigns?fields=${encodeURIComponent(META_OVERVIEW_FIELDS)}&limit=200&effective_status=${live}`));
+    const rows = [], failed = [];
+    answers.forEach((answer, index) => {
+      if (answer.error) failed.push({ account: accounts[index].id, name: accounts[index].name || '', error: answer.error });
+      else rows.push(...answer.data.map(item => metaOverviewRow(item, accounts[index])));
+    });
+    return { rows, accounts: accounts.length, failed, generated_at: new Date().toISOString() };
+  }, fresh);
+}
+// Everything needed to copy a campaign into the create form: the first ad set's setup and each ad's creative.
+async function metaSource(token, account, id) {
+  if (!metaId(id)) throw metaError('Select a campaign.');
+  const data = await metaGraph(token, id, { params: { fields: [
+    'id,name,objective,special_ad_categories,daily_budget,lifetime_budget,bid_strategy,account_id',
+    'adsets.limit(1){name,optimization_goal,promoted_object,targeting,bid_strategy,bid_amount,bid_constraints,attribution_spec,daily_budget,lifetime_budget,start_time,end_time}',
+    'ads.limit(50){name,status,creative{id,name,object_story_spec,video_id,image_hash,thumbnail_url}}'
+  ].join(',') } });
+  if ('act_' + data.account_id !== account) throw metaError('This campaign belongs to another account.', 403);
+  const adset = data.adsets?.data?.[0] || null;
+  const ads = (data.ads?.data || []).filter(ad => ad.status !== 'DELETED' && ad.status !== 'ARCHIVED').map(ad => {
+    const spec = ad.creative?.object_story_spec || {};
+    const video = spec.video_data || null, link = spec.link_data || null;
+    return {
+      name: ad.name || '', creative: ad.creative?.id || '', thumb: ad.creative?.thumbnail_url || '',
+      video_id: video?.video_id || ad.creative?.video_id || '', image_hash: video ? '' : link?.image_hash || ad.creative?.image_hash || '',
+      thumbnail_hash: video?.image_hash || '', page_id: spec.page_id || '', instagram_id: spec.instagram_user_id || '',
+      message: video?.message || link?.message || '', headline: video?.title || link?.name || '', description: video?.link_description || link?.description || ''
+    };
+  });
+  return {
+    campaign: { id: data.id, name: data.name || '', special_ad_categories: data.special_ad_categories || [], daily_budget: data.daily_budget || '', lifetime_budget: data.lifetime_budget || '', bid_strategy: data.bid_strategy || '' },
+    adset, ads
+  };
 }
 
 const metaWrites = new Map();
@@ -425,20 +568,23 @@ async function metaCreate(session, account, input) {
     created.creatives = [];
     created.ads = [];
     if (!spec.creativeId) {
-      for (const creative of spec.creatives) {
+      const ids = await metaPool(spec.creatives, 5, async creative => {
         const result = await metaGraph(token, account + '/adcreatives', { body: creative });
         if (!metaId(result.id)) throw metaError('Meta did not return a creative ID.', 502);
-        creativeIds.push(result.id);
         created.creatives.push(result.id);
-      }
+        return result.id;
+      });
+      creativeIds.push(...ids);
     }
-    for (let index = 0; index < creativeIds.length; index++) {
+    const names = spec.creativeId ? [spec.adName] : spec.creatives.map(creative => creative.name);
+    await metaPool(creativeIds, 5, async (creativeId, index) => {
       const ad = await metaGraph(token, account + '/ads', {
-        body: { name: creativeIds.length > 1 ? `${spec.adName} | ${index + 1}` : spec.adName, adset_id: adset.id, creative: { creative_id: creativeIds[index] }, status: 'ACTIVE' }
+        body: { name: names[index] || spec.nameAt(index, creativeIds.length), adset_id: adset.id, creative: { creative_id: creativeId }, status: 'ACTIVE' }
       });
       if (!metaId(ad.id)) throw metaError('Meta did not return an ad ID.', 502);
       created.ads.push(ad.id);
-    }
+      return ad.id;
+    });
     return { created, status: 'PAUSED', adCount: creativeIds.length };
   } catch (error) {
     return { error: error.message, created, httpStatus: error.status || 502 };
@@ -648,6 +794,15 @@ async function metaRoute(request, env, user) {
     if (after.length > 1500) throw metaError('Invalid page cursor.');
     if (path === 'accounts' && method === 'GET') return json(await metaEdge(token, 'me/adaccounts', 'id,name,account_status,currency,timezone_name', after));
     if (path === 'pages' && method === 'GET') return json(await metaEdge(token, 'me/accounts', 'id,name,tasks', after));
+    if (path === 'overview' && method === 'GET') return json(await metaOverview(env, token, url.searchParams));
+    if (path === 'locales' && method === 'GET') {
+      const rows = await metaCached('locales', 86400000, async () => {
+        const data = await metaGraph(token, 'search', { params: { type: 'adlocale', q: '', limit: 1000 } });
+        return (data.data || []).map(item => ({ key: Number(item.key), name: String(item.name || '') })).filter(item => item.key > 0 && item.name)
+          .sort((a, b) => a.name.localeCompare(b.name));
+      });
+      return json({ rows });
+    }
     const input = method === 'POST' ? await metaBody(request) : {};
     const account = String(input.account || url.searchParams.get('account') || '');
     await metaAccount(token, account);
@@ -675,6 +830,7 @@ async function metaRoute(request, env, user) {
         if (!ids.length || ids.length > 50) throw metaError('Choose between 1 and 50 videos.');
         return json({ rows: await metaVideoPoll(token, account, ids) });
       }
+      if (path === 'source') return json(await metaSource(token, account, url.searchParams.get('id')));
       if (path === 'children') {
         const type = url.searchParams.get('type');
         if (!['campaign', 'adset'].includes(type)) throw metaError('Invalid item type.');
@@ -700,6 +856,7 @@ async function metaRoute(request, env, user) {
     if (method === 'POST' && path === 'update') {
       return json(await metaRunOnce(session, input.requestId, async () => {
         const outcome = await metaUpdate(session, account, input);
+        metaOverviewCache.delete(await metaKeyed(token, 'overview'));
         await metaLog(env, user, {
           action: input.action === 'status' ? (input.status === 'ACTIVE' ? 'turn_on' : 'turn_off') : 'edit',
           account, type: input.type, id: input.id,
