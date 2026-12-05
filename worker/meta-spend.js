@@ -567,6 +567,13 @@ function metaExcludedSummary(meta, alignment) {
 
 async function metaSpendRoute(request, env, user) {
   const url = new URL(request.url);
+  // Exchange rates for the display-currency picker: units of each currency per USD, same source as the spend sync.
+  if (url.pathname === '/api/meta-spend/fx' && request.method === 'GET') {
+    const rates = await metaSpendRates(env, ['VND', 'EUR', 'GBP', 'JPY', 'KRW', 'CNY', 'THB', 'INR', 'IDR', 'PHP', 'SGD']);
+    const clean = Object.fromEntries(Object.entries(rates).filter(([code, rate]) => /^[A-Z]{3}$/.test(code) && rate > 0));
+    if (Object.keys(clean).length < 2) return json({ error: 'Exchange rates are unavailable right now. Try again later.' }, 503);
+    return json({ rates: { ...clean, USD: 1 } });
+  }
   if (url.pathname === '/api/meta-spend/status' && request.method === 'GET') {
     if (!env.META_SPEND_TOKEN) return json({ configured: false, storage: Boolean(env.DB) });
     const accounts = await metaSpendAccounts(env).catch(error => ({ error: String(error.message || error) }));

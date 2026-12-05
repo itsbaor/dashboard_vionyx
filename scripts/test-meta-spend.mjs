@@ -194,6 +194,12 @@ const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9,
   assert.ok(!adjust.spend_alignment.warnings.some(w => w.includes('VND')));
   await uaDate(worker, env, cookie, '2026-11-20', '-08:00');
   assert.equal(fxCalls, 1, 'fetched rates are cached');
+  // The display-currency picker reads the same cached rates.
+  const fx = await (await worker.fetch(new Request(`${origin}/api/meta-spend/fx`, { headers: { cookie } }), env)).json();
+  assert.equal(fx.rates.USD, 1);
+  assert.ok(fx.rates.VND > 0);
+  assert.equal(fxCalls, 1);
+  assert.equal((await worker.fetch(new Request(`${origin}/api/meta-spend/fx`), env)).status, 401);
   console.log('no FX_USD_RATES: VND rate fetched automatically and cached');
 }
 

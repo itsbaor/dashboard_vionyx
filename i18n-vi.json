@@ -292,8 +292,8 @@
 "vi": "Doanh thu quảng cáo theo ngày"
 },
 {
-"en": "AdMob · revenue date · USD",
-"vi": "AdMob · ngày doanh thu · USD"
+"re": "^AdMob · revenue date · ([A-Z]{3})$",
+"vi": "AdMob · ngày doanh thu · $1"
 },
 {
 "en": "AdMob live",
@@ -316,8 +316,8 @@
 "vi": "Đang tải dữ liệu…"
 },
 {
-"en": "Daily data · USD",
-"vi": "Dữ liệu ngày · USD"
+"re": "^Daily data · ([A-Z]{3})$",
+"vi": "Dữ liệu ngày · $1"
 },
 {
 "en": "Monetization health",
@@ -468,8 +468,8 @@
 "vi": "Chi phí UA"
 },
 {
-"en": "Network cost · USD",
-"vi": "Chi phí network · USD"
+"re": "^Network cost · ([A-Z]{3})$",
+"vi": "Chi phí network · $1"
 },
 {
 "en": "Paid eCPI",
@@ -688,8 +688,8 @@
 "vi": "Nguồn: Google AdMob Mediation Report API (thu nhập ước tính) · Adjust Report Service API (app, ngày, network, camp, lượt cài, chi phí). Múi giờ:"
 },
 {
-"en": "for Adjust revenue and spend (Meta spend re-bucketed from hourly data) · AdMob revenue uses the AdMob account time zone · USD. Adjust coverage reflects activity in the selected period.",
-"vi": "cho doanh thu và chi phí Adjust (chi phí Meta chia lại từ dữ liệu theo giờ) · doanh thu AdMob theo múi giờ tài khoản AdMob · USD. Độ phủ Adjust phản ánh hoạt động trong kỳ chọn."
+"re": "^for Adjust revenue and spend \\(Meta spend re-bucketed from hourly data\\) · AdMob revenue uses the AdMob account time zone · ([A-Z]{3})\\. Adjust coverage reflects activity in the selected period\\.$",
+"vi": "cho doanh thu và chi phí Adjust (chi phí Meta chia lại từ dữ liệu theo giờ) · doanh thu AdMob theo múi giờ tài khoản AdMob · $1. Độ phủ Adjust phản ánh hoạt động trong kỳ chọn."
 },
 {
 "en": "All UAs",
@@ -2374,5 +2374,29 @@
 {
 "en": "No campaigns yet. Add one with the Campaign button, or use Duplicate on the Campaigns screen.",
 "vi": "Chưa có camp. Thêm bằng nút Camp, hoặc dùng Nhân bản ở màn Camp."
+},
+{
+"en": "Display currency",
+"vi": "Tiền tệ hiển thị"
+},
+{
+"re": "^Google AdMob · ([A-Z]{3})$",
+"vi": "Google AdMob · $1"
+},
+{
+"re": "^Exchange rates are unavailable right now\\.( Try again later\\.)?$",
+"vi": "Chưa lấy được tỷ giá, thử lại sau."
+},
+{
+"re": "^No exchange rate for ([A-Z]{3}) right now\\.$",
+"vi": "Chưa có tỷ giá cho $1, thử lại sau."
+},
+{
+"re": "^New budget in ([A-Z]{3})$",
+"vi": "Budget mới theo $1"
+},
+{
+"re": "^Edit (daily|lifetime) budget · (.+) in the ad account$",
+"vi": "Sửa budget · $2 theo tiền tài khoản"
 }
 ]

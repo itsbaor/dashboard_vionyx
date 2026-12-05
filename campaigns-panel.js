@@ -86,7 +86,8 @@ const campaignsPanel = (() => {
   const appName = app => uaRoster.find(r => r.code === app)?.name || '';
   const decimals = currency => new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits;
   const major = (value, currency) => Number(value) / 10 ** decimals(currency);
-  const budgetText = (value, currency) => new Intl.NumberFormat('en', { style: 'currency', currency, maximumFractionDigits: decimals(currency) }).format(major(value, currency));
+  const nativeBudget = (value, currency) => new Intl.NumberFormat('en', { style: 'currency', currency, maximumFractionDigits: decimals(currency) }).format(major(value, currency));
+  const budgetText = (value, currency) => { const shown = curFromAccount(major(value, currency), currency); return shown == null || String(currency).toUpperCase() === CUR.code ? nativeBudget(value, currency) : CUR.fmt.format(shown); };
   const toMinor = (text, currency) => {
     const parts = /^(\d+)(?:[.,](\d+))?$/.exec(String(text).trim());
     const places = decimals(currency);
@@ -224,8 +225,8 @@ const campaignsPanel = (() => {
     const amount = Number(item.daily_budget) || Number(item.lifetime_budget);
     if (!amount) return '';
     const key = type + ':' + item.id;
-    if (editing === key) return `<span class="cmp-budget-edit" data-key="${esc(key)}"><input value="${esc(major(amount, currency))}" aria-label="New budget in ${esc(currency)}" data-budget-input><button type="button" data-budget-save title="Save" aria-label="Save">${vxIcon('check')}</button><button type="button" data-budget-cancel title="Cancel" aria-label="Cancel">${vxIcon('x')}</button></span>`;
-    return `<button type="button" class="cmp-budget" data-budget="${esc(key)}" data-owner="${esc(owner)}" title="Edit ${Number(item.daily_budget) ? 'daily' : 'lifetime'} budget">${esc(budgetText(amount, currency))}${Number(item.daily_budget) ? '' : ' total'}</button>`;
+    if (editing === key) return `<span class="cmp-budget-edit" data-key="${esc(key)}"><input value="${esc(major(amount, currency))}" aria-label="New budget in ${esc(currency)}" data-budget-input><small class="cmp-cur">${esc(currency)}</small><button type="button" data-budget-save title="Save" aria-label="Save">${vxIcon('check')}</button><button type="button" data-budget-cancel title="Cancel" aria-label="Cancel">${vxIcon('x')}</button></span>`;
+    return `<button type="button" class="cmp-budget" data-budget="${esc(key)}" data-owner="${esc(owner)}" title="Edit ${Number(item.daily_budget) ? 'daily' : 'lifetime'} budget${String(currency).toUpperCase() === CUR.code ? '' : ' · ' + esc(nativeBudget(amount, currency)) + ' in the ad account'}">${esc(budgetText(amount, currency))}${Number(item.daily_budget) ? '' : ' total'}</button>`;
   }
   function campaignBudget(row) {
     const meta = row.meta;
