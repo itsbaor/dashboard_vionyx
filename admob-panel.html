@@ -3,14 +3,14 @@
 .adm-filterbar{display:flex;flex-wrap:wrap;align-items:center;gap:7px}
 .adm-label{color:#8592a5;font-size:11px;font-weight:700;margin-right:2px}
 .adm-chip{position:relative}
-.adm-chip>button{height:32px;display:inline-flex;align-items:center;gap:6px;padding:0 10px;border:1px solid #e1e7f0;border-radius:9px;background:#fff;color:#3a4b63;font:700 11px 'DM Sans';cursor:pointer;white-space:nowrap}
+.adm-chip>button{height:32px;display:inline-flex;align-items:center;gap:6px;padding:0 10px;border:1px solid #e1e7f0;border-radius:9px;background:#fff;color:#3a4b63;font:600 11px Geist;cursor:pointer;white-space:nowrap}
 .adm-chip>button:hover{border-color:#b9c5ff}
 .adm-chip>button[data-active="true"]{background:#eef1ff;border-color:#b9c5ff;color:#3246c2}
 .adm-chip>button b{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#536bed;color:#fff;font-size:10px}
 .adm-chip>button::after{content:'';width:5px;height:5px;margin:0 2px 3px 2px;border:solid #8a97aa;border-width:0 1.6px 1.6px 0;transform:rotate(45deg)}
 .adm-pop{position:absolute;top:38px;left:0;z-index:30;width:330px;max-width:calc(100vw - 30px);padding:10px;border:1px solid #dfe5ef;border-radius:12px;background:#fff;box-shadow:0 18px 50px #12234033}
 .adm-pop[hidden]{display:none}
-.adm-pop input[type=search]{width:100%;height:34px;border:1px solid #cdd6e6;border-radius:8px;padding:0 10px;font:600 12px 'DM Sans';box-sizing:border-box}
+.adm-pop input[type=search]{width:100%;height:34px;border:1px solid #cdd6e6;border-radius:8px;padding:0 10px;font:600 12px Geist;box-sizing:border-box}
 .adm-pop-list{max-height:280px;overflow:auto;margin:8px 0;display:grid;gap:1px}
 .adm-pop-list label{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:7px;padding:5px 6px;border-radius:7px;font-size:12px;color:#33445c;cursor:pointer}
 .adm-pop-list label:hover{background:#f4f6fb}
@@ -25,9 +25,9 @@
 .adm-tag{display:inline-flex;align-items:center;gap:5px;max-width:280px;padding:3px 4px 3px 9px;border-radius:7px;background:#eef1ff;color:#3246c2;font-weight:700}
 .adm-tag span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .adm-tag button{border:0;background:none;color:#6a7bd8;cursor:pointer;font-size:13px;line-height:1;padding:0 3px}
-.adm-tag-clear{border:0;background:none;color:#b42318;font:700 11px 'DM Sans';cursor:pointer}
+.adm-tag-clear{border:0;background:none;color:#b42318;font:600 11px Geist;cursor:pointer}
 .adm-tabs{display:flex;align-items:center;gap:6px;margin-top:14px;border-bottom:1px solid #edf0f6}
-.adm-tabs>button{border:0;background:none;padding:9px 12px;font:700 12px 'DM Sans';color:#7a889c;border-bottom:2px solid transparent;margin-bottom:-1px;cursor:pointer}
+.adm-tabs>button{border:0;background:none;padding:9px 12px;font:600 12px Geist;color:#7a889c;border-bottom:2px solid transparent;margin-bottom:-1px;cursor:pointer}
 .adm-tabs>button[aria-selected="true"]{color:#3246c2;border-bottom-color:#536bed}
 .adm-tabs .adm-tabs-right{margin-left:auto;display:flex;gap:6px;padding-bottom:6px}
 .adm-tabs .btn{height:30px;font-size:11px;display:inline-flex;align-items:center;gap:6px}
@@ -35,14 +35,14 @@
 .adm-ic{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .adm-meta{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:10px;color:#8592a5;font-size:11px;font-weight:600}
 .adm-meta b{color:#2e3f57}
-.adm-meta input{margin-left:auto;width:230px;height:32px;border:1px solid #e1e7f0;border-radius:9px;padding:0 10px;font:600 12px 'DM Sans'}
+.adm-meta input{margin-left:auto;width:230px;height:32px;border:1px solid #e1e7f0;border-radius:9px;padding:0 10px;font:600 12px Geist}
 .adm-meta .adm-status[data-error="true"]{color:#b42318}
 .adm-tablewrap{max-height:calc(100vh - 330px);min-height:260px;border:1px solid #edf0f5;border-radius:12px;margin-top:10px}
 .adm-table{width:100%;border-collapse:separate;border-spacing:0;white-space:nowrap}
 .adm-table th{position:sticky;top:0;z-index:2;background:#f8f9fd;padding:10px 10px;color:#6f7d92;font-size:10px;letter-spacing:.2px;text-transform:none;border-bottom:1px solid #e9edf4;cursor:pointer;user-select:none}
 .adm-table th:hover{color:#3246c2}
 .adm-table th[aria-sort="descending"]::after{content:' ↓';color:#536bed}.adm-table th[aria-sort="ascending"]::after{content:' ↑';color:#536bed}
-.adm-table .adm-total td{position:sticky;top:35px;z-index:1;background:#f3f5ff;color:#3246c2;font-weight:800;border-bottom:1px solid #dfe4fb}
+.adm-table .adm-total td{position:sticky;top:35px;z-index:1;background:#f3f5ff;color:#3246c2;font-weight:600;border-bottom:1px solid #dfe4fb}
 .adm-table td{padding:8px 10px;font-size:11.5px;color:#3a4b63;font-variant-numeric:tabular-nums;border-top:1px solid #f1f3f7}
 .adm-table td.adm-dim{font-weight:600;color:#22324a;max-width:340px;overflow:hidden;text-overflow:ellipsis}
 .adm-table td.adm-num{width:1%}
@@ -56,7 +56,7 @@
 .adm-chartbar .view-switch button{font-size:11px;padding:0 10px}
 .adm-chart{position:relative;margin-top:10px;border:1px solid #edf0f5;border-radius:12px;padding:12px 12px 6px;min-height:340px}
 .adm-chart svg{display:block;width:100%;height:340px}
-.adm-chart .ax{fill:#8a97aa;font:600 10px 'DM Sans'}
+.adm-chart .ax{fill:#8a97aa;font:600 10px Geist}
 .adm-chart .grid{stroke:#eef1f6}
 .adm-legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:11px;font-weight:700;color:#44556d}
 .adm-legend span{display:inline-flex;align-items:center;gap:6px;max-width:260px}
@@ -70,7 +70,7 @@
 .adm-drawer{position:fixed;top:0;right:0;bottom:0;z-index:60;width:min(380px,100vw);display:flex;flex-direction:column;background:#fff;box-shadow:-18px 0 50px #1223402e}
 .adm-drawer[hidden],.adm-shade[hidden]{display:none}
 .adm-shade{position:fixed;inset:0;z-index:59;background:#0f1a3026}
-.adm-drawer header{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid #edf0f6;font-weight:800;color:#18273e}
+.adm-drawer header{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid #edf0f6;font-weight:600;color:#18273e}
 .adm-drawer header button{border:0;background:none;font-size:20px;color:#7a889c;cursor:pointer}
 .adm-drawer section{flex:1;overflow:auto;padding:6px 16px 12px}
 .adm-drawer h4{display:flex;justify-content:space-between;margin:14px 0 6px;color:#6f7d92;font-size:10px;letter-spacing:.6px;text-transform:uppercase}

@@ -192,7 +192,7 @@ const campaignsPanel = (() => {
     rows = [...merged.values()].map(row => {
       const meta = row.network === 'Meta' && row.id ? metaInfo.get(row.id) || null : null;
       const app = row.app && row.app !== 'Unknown' ? row.app : appCode(meta?.name || row.name);
-      return { ...row, app, owner: ownerOf(app), meta, name: meta?.name || row.name, profit: row.revenue - row.spend, cpi: row.installs ? row.spend / row.installs : 0, roas: row.spend ? row.revenue / row.spend : 0 };
+      return { ...row, app, owner: ownerOf(app), meta, name: meta?.name || row.name, profit: row.revenue - row.spend, cpi: row.installs ? row.spend / row.installs : 0, rpi: row.installs ? row.revenue / row.installs : 0, roas: row.spend ? row.revenue / row.spend : 0 };
     });
   }
 
@@ -254,6 +254,8 @@ const campaignsPanel = (() => {
     const [label, why] = ACCOUNT_STATES[item.account_status] || ['Account inactive', 'This ad account is not active on Meta.'];
     return `<span class="cmp-muted cmp-blocked" title="${esc(item.account_name + ': ' + why)}">${label}</span>`;
   }
+  // Per-install amounts are often a fraction of a cent: show two significant digits instead of $0.00.
+  const perInstall = value => { const shown = Number(value || 0) * CUR.rate; return shown && Math.abs(shown) < 0.1 ? new Intl.NumberFormat('en-US', { style: 'currency', currency: CUR.code, currencyDisplay: 'narrowSymbol', maximumSignificantDigits: 2 }).format(shown) : money(value); };
   function rowHtml(row) {
     const meta = row.meta, canAct = Boolean(meta);
     const hasSets = meta && meta.adsets.length > 0;
@@ -266,13 +268,13 @@ const campaignsPanel = (() => {
 <td class="cmp-name"><div class="cmp-name-line">${hasSets ? `<button type="button" class="cmp-expand" data-expand="${esc(row.key)}" aria-expanded="${expanded.has(row.key)}" title="Ad sets" aria-label="Ad sets">${vxIcon('chevron', 'chev')}</button>` : ''}<span class="cmp-name-text">${esc(row.name)}</span>${row.network !== 'Meta' ? `<span class="cmp-net">${esc(row.network)}</span>` : ''}</div>${sub ? `<span class="cmp-meta" title="${esc(sub)}">${esc(sub)}</span>` : ''}${where ? `<span class="cmp-meta cmp-where" title="${esc(where)}">${esc(where)}</span>` : ''}</td>
 <td>${meta ? switchHtml('campaign', meta, row.key) : blocked.has(row.id) ? blockedHtml(blocked.get(row.id)) : `<span class="cmp-muted"${noAccess.has(row.id) ? ' title="The team Meta token cannot reach this ad account. Share it with the system user in Business Manager."' : ''}>${row.network === 'Meta' ? (metaState === 'loading' ? 'Loading…' : noAccess.has(row.id) ? 'No access' : metaError ? '—' : 'Not found') : 'View only'}</span>`}</td>
 <td class="right">${campaignBudget(row)}</td>
-<td class="right">${money(row.spend)}</td><td class="right">${compact(row.installs)}</td><td class="right">${row.installs ? money(row.cpi) : '—'}</td>
-<td class="right">${money(row.revenue)}</td><td class="right ${profitClass}">${money(row.profit)}</td><td class="right">${row.spend ? (row.roas * 100).toFixed(1) + '%' : '—'}</td>
+<td class="right">${money(row.spend)}</td><td class="right cmp-roas ${row.spend ? (row.roas >= 1 ? 'cmp-pos' : 'cmp-neg') : ''}">${row.spend ? (row.roas * 100).toFixed(1) + '%' : '—'}</td><td class="right ${profitClass}">${money(row.profit)}</td><td class="right">${row.installs ? perInstall(row.cpi) : '—'}</td>
+<td class="right">${row.installs ? perInstall(row.rpi) : '—'}</td><td class="right">${money(row.revenue)}</td><td class="right">${compact(row.installs)}</td>
 <td><div class="cmp-row-actions">${canAct ? `<button type="button" class="btn" data-dup="${esc(row.key)}" title="Copy this campaign into the create form">Duplicate</button><a class="btn" href="${esc(adsManager(row))}" target="_blank" rel="noopener noreferrer" title="Open in Ads Manager">↗</a>` : ''}</div></td></tr>`;
     if (hasSets && expanded.has(row.key)) {
       for (const set of meta.adsets) {
         html += `<tr class="cmp-child"><td></td><td class="cmp-name"><span class="cmp-name-text">${esc(set.name)}</span><span class="cmp-meta">Ad set · ${esc(set.id)}</span></td>
-<td>${switchHtml('adset', set, row.key)}</td><td class="right">${budgetCell(row.key, set, 'adset', meta.currency) || '<span class="cmp-muted">CBO</span>'}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
+<td>${switchHtml('adset', set, row.key)}</td><td class="right">${budgetCell(row.key, set, 'adset', meta.currency) || '<span class="cmp-muted">CBO</span>'}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
       }
     }
     return html;
@@ -330,8 +332,8 @@ const campaignsPanel = (() => {
     const sig = shown.map(row => row.key).join(',');
     if (sig !== pageSig) { pageSig = sig; page = 0; }
     page = Math.max(0, Math.min(page, Math.ceil(shown.length / pageSize) - 1));
-    body.innerHTML = !numbers ? '<tr><td colspan="11" class="no-data"><span class="spin">↻</span> Loading campaigns for the selected period…</td></tr>'
-      : shown.length ? shown.slice(page * pageSize, (page + 1) * pageSize).map(rowHtml).join('') : '<tr><td colspan="11" class="no-data">No campaigns match the selected filters.</td></tr>';
+    body.innerHTML = !numbers ? '<tr><td colspan="12" class="no-data"><span class="spin">↻</span> Loading campaigns for the selected period…</td></tr>'
+      : shown.length ? shown.slice(page * pageSize, (page + 1) * pageSize).map(rowHtml).join('') : '<tr><td colspan="12" class="no-data">No campaigns match the selected filters.</td></tr>';
     drawPager();
     const pickable = shown.filter(row => row.meta);
     el('cmpAll').checked = pickable.length > 0 && pickable.every(row => picked.has(row.key));
