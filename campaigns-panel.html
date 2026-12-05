@@ -46,6 +46,31 @@
 .cmp-row-actions{display:flex;gap:5px;justify-content:flex-end;white-space:nowrap}
 .cmp-row-actions .btn{height:28px;padding:0 9px;font-size:11px}
 .cmp-pos{color:#168866;font-weight:700}.cmp-neg{color:#b42318;font-weight:700}
+.vx-dialog{width:min(520px,calc(100vw - 32px));max-height:calc(100vh - 60px);padding:0;border:0;border-radius:16px;box-shadow:0 30px 80px #0f1a3040;color:#22324a}
+.vx-dialog::backdrop{background:#0f1a3059;backdrop-filter:blur(2px)}
+.vx-dialog form{display:flex;flex-direction:column;max-height:calc(100vh - 60px)}
+.vx-dialog h3{margin:0;padding:18px 20px 4px;font-size:16px;color:#18273e}
+.vx-dialog .vx-intro{margin:6px 20px 0;color:#53627e;font-size:12px;font-weight:600;line-height:1.5}
+.vx-dialog dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 14px;margin:12px 20px 0;padding:12px 14px;border:1px solid #edf0f6;border-radius:12px;background:#fafbfe;font-size:12px}
+.vx-dialog dt{color:#8592a5;font-weight:700;white-space:nowrap}
+.vx-dialog dd{margin:0;color:#2e3f57;font-weight:600;overflow-wrap:anywhere}
+.vx-dialog dd small{color:#9aa5b2;font-weight:600}
+.vx-list{margin:12px 20px 0;padding:0;list-style:none;border:1px solid #edf0f6;border-radius:12px;max-height:260px;overflow:auto}
+.vx-list li{display:flex;flex-direction:column;gap:2px;padding:8px 12px;font-size:12px;border-top:1px solid #f1f3f7}
+.vx-list li:first-child{border-top:0}
+.vx-list li b{color:#22324a;overflow-wrap:anywhere}
+.vx-list li span{color:#7a889c;font-size:11px;font-weight:600}
+.vx-list li span b{color:#2e3f57}
+.vx-list .vx-more{color:#8592a5;font-weight:700}
+.vx-list .vx-err{color:#b42318}
+.vx-warn{margin:12px 20px 0;padding:9px 12px;border-radius:10px;background:#fff7e8;border:1px solid #f6dfb1;color:#8a490d;font-size:12px;font-weight:600;line-height:1.5}
+.vx-dialog footer{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px 18px}
+.vx-dialog footer .btn{height:36px;padding:0 16px}
+.vx-tone-danger{background:#d92d20!important;border-color:#d92d20!important;color:#fff!important}
+.vx-tone-warn{background:#e8890c!important;border-color:#e8890c!important;color:#fff!important}
+.vx-tone-primary{background:#536bed!important;border-color:#536bed!important;color:#fff!important}
+.vx-badge{display:inline-block;margin-left:4px;padding:1px 6px;border-radius:6px;background:#eef1ff;color:#3246c2;font-size:10px;font-weight:800}
+.vx-badge-red{background:#fde8e7;color:#b42318}
 .cmp-net{display:inline-block;padding:1px 6px;border-radius:5px;background:#edf1f6;color:#45556d;font-size:9px;font-weight:700}
 </style>
 <section class="view" id="campaigns">

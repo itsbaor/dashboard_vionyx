@@ -462,12 +462,15 @@ const metaPanel = (() => {
   function iso(value) { return value ? new Date(value).toISOString() : ''; }
   function toggle(type, item, active) {
     const status = active ? 'PAUSED' : 'ACTIVE';
-    const prompt = (active ? 'Pause ' : 'Turn on ') + item.name + '?' + (active ? '' : ' Eligible ads may begin spending.');
-    if (!window.confirm(prompt)) return;
-    write(async () => {
-      const result = await api('update', {}, { account: current().id, type, id: item.id, action: 'status', status, confirm: true, requestId: crypto.randomUUID() });
-      message(result.updated ? `${item.name}: ${result.updated.status} (${result.updated.effective_status || 'delivery pending'})` : 'Meta accepted the update. Delivery status is still being verified.');
-      await loadRows();
+    const what = type === 'adset' ? 'ad set' : type;
+    confirmDialog({ title: `${active ? 'Turn off' : 'Turn on'} this ${what}?`, rows: [[what, `<b>${esc(item.name)}</b>`], ['Ad account', esc(current()?.name || '')]],
+      warn: active ? '' : 'Eligible ads may begin spending right away.', confirmText: `${active ? 'Turn off' : 'Turn on'} ${what}`, tone: active ? 'danger' : 'warn' }).then(ok => {
+      if (!ok) return;
+      write(async () => {
+        const result = await api('update', {}, { account: current().id, type, id: item.id, action: 'status', status, confirm: true, requestId: crypto.randomUUID() });
+        message(result.updated ? `${item.name}: ${result.updated.status} (${result.updated.effective_status || 'delivery pending'})` : 'Meta accepted the update. Delivery status is still being verified.');
+        await loadRows();
+      });
     });
   }
   function conditionalFields() {
@@ -879,7 +882,7 @@ const metaPanel = (() => {
     pushWorkers--;
   }
   async function deleteLibrary(row) {
-    if (!confirm(`Delete "${row.name}" from the team library?\n\nAds already created from it keep running; it just can no longer be copied to new ad accounts.`)) return;
+    if (!await confirmDialog({ title: 'Delete from the team library?', rows: [['File', `<b>${esc(row.name)}</b>`]], intro: 'Ads already created from it keep running; it just can no longer be copied to new ad accounts.', confirmText: 'Delete', tone: 'danger' })) return;
     try {
       const response = await fetch('/api/media/delete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: row.id }) });
       const data = await response.json().catch(() => ({}));
@@ -1065,8 +1068,10 @@ const metaPanel = (() => {
       input.end = iso(input.end);
     } catch (error) { return message(error.message, true, 'create-result'); }
     const account = current();
-    if (!window.confirm(`Create paused campaign “${input.name}” in ${account.name}?`)) return;
-    write(async () => {
+    const ads = input.media === 'existing' ? 'existing creative' : `${input.videoIds.length + input.imageHashes.length} ad${input.videoIds.length + input.imageHashes.length === 1 ? '' : 's'}`;
+    confirmDialog({ title: 'Create this campaign?', rows: [['Campaign', `<b>${esc(input.name)}</b>`], ['Ad account', `${esc(account.name)} <small>${esc(account.id)}</small>`],
+      ['Budget', `${esc(form.elements.budget.value)} ${esc(currency())}`], ['Countries', esc(input.countries.join(', ') || 'All')], ['Ads', esc(ads)]],
+      intro: 'It is created <b>paused</b>: nothing spends until you turn it on in Campaigns.', confirmText: 'Create campaign', tone: 'primary' }).then(ok => { if (ok) write(async () => {
       const data = await api('create', {}, { ...input, account: account.id, requestId: crypto.randomUUID() });
       const adCount = data.adCount || data.created.ads?.length || 1;
       message('', false, 'create-result');
@@ -1074,7 +1079,7 @@ const metaPanel = (() => {
       get('created').hidden = false;
       get('created').scrollIntoView({ block: 'nearest' });
       if (typeof campaignsPanel !== 'undefined') campaignsPanel.stale();
-    }, 'create-result');
+    }, 'create-result'); });
   };
   edit.onsubmit = event => {
     event.preventDefault();
@@ -1102,13 +1107,15 @@ const metaPanel = (() => {
       if (type === 'ad' && value.creativeId.trim()) input.creativeId = value.creativeId.trim();
     } catch (error) { return message(error.message, true, 'edit-result'); }
     if (Object.keys(input).length === 5) return message('No fields changed.', false, 'edit-result');
-    if (!window.confirm('Save changes to “' + item.name + '” on Meta?')) return;
-    write(async () => {
+    const changed = Object.keys(input).filter(key => !['account', 'type', 'id', 'action', 'requestId'].includes(key));
+    confirmDialog({ title: 'Save changes on Meta?', rows: [[type === 'adset' ? 'Ad set' : type, `<b>${esc(item.name)}</b>`], ['Changes', esc(changed.join(', '))]],
+      warn: input.budget && Math.abs(Number(input.budget) - (Number(item.daily_budget) || Number(item.lifetime_budget))) / (Number(item.daily_budget) || Number(item.lifetime_budget) || 1) >= 0.5 ? 'Budget changes by 50% or more. Meta may go back into the learning phase.' : '',
+      confirmText: 'Save on Meta', tone: 'primary' }).then(ok => { if (ok) write(async () => {
       const result = await api('update', {}, input);
       message(result.updated ? 'Updated ' + result.updated.name + '.' : 'Meta accepted the change. Refresh to verify the current fields.');
       closeEditor();
       await loadRows();
-    }, 'edit-result');
+    }, 'edit-result'); });
   };
   // --- languages (Meta ad locales), listed once per page load ---
   let localesLoaded = false;

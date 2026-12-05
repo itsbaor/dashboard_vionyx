@@ -1,6 +1,26 @@
 // Campaigns: the UA's working screen. Numbers for the selected period from Adjust (Meta spend aligned), joined
 // with every live Meta campaign of every ad account the team token reaches, so status, budget and duplicate are
 // one click away without choosing an ad account. Other networks are listed read-only.
+// Confirmation / result dialog for actions that change live campaigns. Resolves true only on the confirm button;
+// Esc, Cancel and a click outside all mean no. Focus starts on Cancel so Enter never confirms by accident.
+function confirmDialog({ title, intro = '', rows = [], list = null, warn = '', confirmText = 'Confirm', tone = 'primary', alertOnly = false }) {
+  return new Promise(resolve => {
+    const d = document.createElement('dialog');
+    d.className = 'vx-dialog';
+    d.innerHTML = `<form method="dialog"><h3>${esc(title)}</h3>${intro ? `<p class="vx-intro">${intro}</p>` : ''}`
+      + (rows.length ? `<dl>${rows.filter(Boolean).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>` : '')
+      + (list?.items?.length ? `<ul class="vx-list">${list.items.map(item => `<li>${item}</li>`).join('')}${list.more ? `<li class="vx-more">and ${list.more} more</li>` : ''}</ul>` : '')
+      + (warn ? `<p class="vx-warn">${warn}</p>` : '')
+      + `<footer>${alertOnly ? '' : '<button class="btn" value="cancel">Cancel</button>'}<button class="btn vx-tone-${tone}" value="ok">${esc(confirmText)}</button></footer></form>`;
+    document.body.append(d);
+    d.addEventListener('close', () => { resolve(d.returnValue === 'ok'); d.remove(); });
+    d.addEventListener('click', event => { if (event.target === d) d.close('cancel'); });
+    d.showModal();
+    d.querySelector(alertOnly ? 'button[value=ok]' : 'button[value=cancel]').focus();
+  });
+}
+const notifyError = (title, error) => confirmDialog({ title, intro: esc(error?.message || String(error)), confirmText: 'OK', tone: 'primary', alertOnly: true });
+
 const campaignsPanel = (() => {
   const el = id => document.getElementById(id);
   const body = el('cmpBody');
@@ -25,6 +45,17 @@ const campaignsPanel = (() => {
     if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('Enter a positive amount.');
     return amount;
   };
+
+  // What the dialogs show about a campaign: where it is and what it did in the selected period.
+  const periodName = () => $('#periodLabel').textContent || 'selected period';
+  const accountText = row => esc(row.meta?.account_name || '') + (row.meta?.account ? ` <small>${esc(row.meta.account)}</small>` : '');
+  const roasText = row => row.spend ? `<b class="${row.revenue >= row.spend ? 'cmp-pos' : 'cmp-neg'}">${(row.revenue / row.spend * 100).toFixed(1)}%</b>` : '—';
+  const statsText = row => row.spend || row.installs || row.revenue ? `${money(row.spend)} spend · ${compact(row.installs)} installs · ${money(row.revenue)} revenue · ROAS ${roasText(row)}` : 'No spend or installs';
+  const budgetOf = item => Number(item.daily_budget) || Number(item.lifetime_budget);
+  const budgetLabel = (item, currency) => budgetOf(item) ? budgetText(budgetOf(item), currency) + (Number(item.daily_budget) ? ' / day' : ' lifetime') : 'Set on ad sets';
+  const pctBadge = pct => `<span class="vx-badge ${Math.abs(pct) >= 50 ? 'vx-badge-red' : ''}">${pct > 0 ? '+' : ''}${pct.toFixed(Math.abs(pct) < 10 ? 1 : 0)}%</span>`;
+  const sumByCurrency = list => { const sums = new Map(); for (const [amount, currency] of list) sums.set(currency, (sums.get(currency) || 0) + amount); return [...sums].map(([currency, amount]) => budgetText(amount, currency)).join(' + ') || '—'; };
+  const BIG_CHANGE = 'A change of 50% or more can send Meta back into the learning phase, and delivery may swing for a day or two.';
 
   async function metaApi(path, params = {}, data) {
     const query = new URLSearchParams(params);
@@ -240,13 +271,20 @@ const campaignsPanel = (() => {
   async function toggle(key, owner) {
     const t = target(key, owner);
     if (!t || busyIds.has(key)) return;
-    const on = t.item.status === 'ACTIVE';
-    if (!confirm(`${on ? 'Turn off' : 'Turn on'} ${t.type === 'adset' ? 'ad set' : 'campaign'} “${t.item.name}”?${on ? '' : '\nIt can start spending right away.'}`)) return;
+    const on = t.item.status === 'ACTIVE', what = t.type === 'adset' ? 'ad set' : 'campaign';
+    const ok = await confirmDialog({
+      title: `${on ? 'Turn off' : 'Turn on'} this ${what}?`,
+      rows: [[what === 'ad set' ? 'Ad set' : 'Campaign', `<b>${esc(t.item.name)}</b>`], t.type === 'adset' && ['Campaign', esc(t.row.name)], ['Ad account', accountText(t.row)],
+        ['App · UA', esc([t.row.app, t.row.owner].filter(Boolean).join(' · ') || '—')], ['Budget', esc(budgetLabel(t.item, t.currency))], [`Campaign · ${periodName()}`, statsText(t.row)]],
+      warn: on ? '' : 'Delivery starts right away and it can spend up to its budget today.',
+      confirmText: on ? `Turn off ${what}` : `Turn on ${what}`, tone: on ? 'danger' : 'warn'
+    });
+    if (!ok) return;
     busyIds.add(key); render();
     try {
       await update(t, { action: 'status', status: on ? 'PAUSED' : 'ACTIVE', confirm: true });
       say(`${t.item.name}: ${on ? 'off' : 'on'}`);
-    } catch (error) { alert(error.message); }
+    } catch (error) { notifyError(`Could not turn ${on ? 'off' : 'on'} “${t.item.name}”`, error); }
     busyIds.delete(key); render();
   }
   async function saveBudget(key, owner, value) {
@@ -254,14 +292,21 @@ const campaignsPanel = (() => {
     if (!t) return;
     const old = Number(t.item.daily_budget) || Number(t.item.lifetime_budget);
     let amount;
-    try { amount = toMinor(value, t.currency); } catch (error) { return alert(error.message); }
+    try { amount = toMinor(value, t.currency); } catch (error) { return say(error.message); }
     if (amount === old) { editing = ''; return render(); }
-    if ((amount > old * 2 || amount < old / 2) && !confirm(`Change the budget of “${t.item.name}” from ${budgetText(old, t.currency)} to ${budgetText(amount, t.currency)}?`)) return;
+    const pct = (amount - old) / old * 100, per = Number(t.item.daily_budget) ? ' / day' : ' lifetime';
+    const ok = await confirmDialog({
+      title: 'Change budget?',
+      rows: [[t.type === 'adset' ? 'Ad set' : 'Campaign', `<b>${esc(t.item.name)}</b>`], ['Ad account', accountText(t.row)],
+        ['Budget', `${esc(budgetText(old, t.currency))} → <b>${esc(budgetText(amount, t.currency) + per)}</b> ${pctBadge(pct)}`], [`Campaign · ${periodName()}`, statsText(t.row)]],
+      warn: Math.abs(pct) >= 50 ? BIG_CHANGE : '', confirmText: 'Change budget', tone: Math.abs(pct) >= 50 ? 'danger' : 'primary'
+    });
+    if (!ok) return;
     editing = ''; busyIds.add(key); render();
     try {
       await update(t, { action: 'edit', budget: String(amount) });
       say(`${t.item.name}: budget ${budgetText(amount, t.currency)}`);
-    } catch (error) { alert(error.message); }
+    } catch (error) { notifyError(`Could not change the budget of “${t.item.name}”`, error); }
     busyIds.delete(key); render();
   }
   async function bulk(kind) {
@@ -273,21 +318,38 @@ const campaignsPanel = (() => {
       jobs = list.filter(row => ['ACTIVE', 'PAUSED'].includes(row.meta.status) && (row.meta.status === 'ACTIVE') === (kind === 'off'))
         .map(row => ({ t: target('campaign:' + row.id, row.key), change: { action: 'status', status: kind === 'on' ? 'ACTIVE' : 'PAUSED', confirm: true } }));
       if (!jobs.length) return say(`Nothing to turn ${kind}.`);
-      if (!confirm(`Turn ${kind} ${jobs.length} campaign${jobs.length === 1 ? '' : 's'}?`)) return;
+      const skipped = list.length - jobs.length, rowsOf = jobs.map(job => job.t.row);
+      const ok = await confirmDialog({
+        title: `Turn ${kind} ${jobs.length} campaign${jobs.length === 1 ? '' : 's'}?`,
+        list: { items: rowsOf.slice(0, 10).map(row => `<b>${esc(row.name)}</b><span>${esc(row.meta.account_name || row.meta.account)} · ${money(row.spend)} spend · ${esc(budgetLabel(row.meta, row.meta.currency))}</span>`), more: Math.max(0, rowsOf.length - 10) },
+        rows: [[`Spend · ${periodName()}`, `<b>${money(rowsOf.reduce((sum, row) => sum + row.spend, 0))}</b>`],
+          ['Campaign budgets', esc(sumByCurrency(rowsOf.filter(row => budgetOf(row.meta)).map(row => [budgetOf(row.meta), row.meta.currency])))],
+          skipped > 0 && ['Skipped', `${skipped} already ${kind} or not editable`]],
+        warn: kind === 'on' ? 'Delivery starts right away and each one can spend up to its budget today.' : '',
+        confirmText: `Turn ${kind} ${jobs.length}`, tone: kind === 'on' ? 'warn' : 'danger'
+      });
+      if (!ok) return;
     } else {
       const pct = Number(el('cmpBulkPct').value);
-      if (!Number.isFinite(pct) || !pct || pct <= -100 || pct > 500) return alert('Enter a budget change in percent, for example 20 or -30.');
+      if (!Number.isFinite(pct) || !pct || pct <= -100 || pct > 500) return say('Enter a budget change in percent, for example 20 or -30.');
       for (const row of list) {
         const meta = row.meta;
         const items = Number(meta.daily_budget) || Number(meta.lifetime_budget) ? [['campaign', meta]] : meta.adsets.filter(set => (Number(set.daily_budget) || Number(set.lifetime_budget)) && set.status === 'ACTIVE').map(set => ['adset', set]);
         for (const [type, item] of items) {
           const old = Number(item.daily_budget) || Number(item.lifetime_budget);
           const amount = Math.max(1, Math.round(old * (1 + pct / 100)));
-          jobs.push({ t: target(type + ':' + item.id, row.key), change: { action: 'edit', budget: String(amount) } });
+          jobs.push({ t: target(type + ':' + item.id, row.key), change: { action: 'edit', budget: String(amount) }, old, amount });
         }
       }
       if (!jobs.length) return say('No budgets to change.');
-      if (!confirm(`Change ${jobs.length} budget${jobs.length === 1 ? '' : 's'} by ${pct > 0 ? '+' : ''}${pct}%?`)) return;
+      const ok = await confirmDialog({
+        title: `Change ${jobs.length} budget${jobs.length === 1 ? '' : 's'} by ${pct > 0 ? '+' : ''}${pct}%?`,
+        list: { items: jobs.slice(0, 10).map(job => `<b>${esc(job.t.item.name)}</b><span>${job.t.type === 'adset' ? 'ad set · ' : ''}${esc(budgetText(job.old, job.t.currency))} → <b>${esc(budgetText(job.amount, job.t.currency))}</b></span>`), more: Math.max(0, jobs.length - 10) },
+        rows: [['Total budget', `${esc(sumByCurrency(jobs.map(job => [job.old, job.t.currency])))} → <b>${esc(sumByCurrency(jobs.map(job => [job.amount, job.t.currency])))}</b> ${pctBadge(pct)}`],
+          ['Campaigns', String(list.length)]],
+        warn: Math.abs(pct) >= 50 ? BIG_CHANGE : '', confirmText: `Change ${jobs.length} budget${jobs.length === 1 ? '' : 's'}`, tone: Math.abs(pct) >= 50 ? 'danger' : 'primary'
+      });
+      if (!ok) return;
     }
     bulkRunning = true;
     let done = 0;
@@ -298,15 +360,18 @@ const campaignsPanel = (() => {
     await Promise.all(Array.from({ length: Math.min(3, jobs.length) }, async () => {
       while (next < jobs.length) {
         const job = jobs[next++];
-        try { await update(job.t, job.change); } catch (error) { failed.push(job.t.item.name + ': ' + error.message); }
+        try { await update(job.t, job.change); } catch (error) { failed.push({ name: job.t.item.name, error: error.message }); }
         done++; state();
       }
     }));
     bulkRunning = false;
     if (!failed.length) picked.clear();
     render();
-    el('cmpBulkState').textContent = failed.length ? `${failed.length} failed: ${failed.slice(0, 2).join(' · ')}` : `Done: ${jobs.length} change${jobs.length === 1 ? '' : 's'}.`;
+    el('cmpBulkState').textContent = failed.length ? `${jobs.length - failed.length}/${jobs.length} done · ${failed.length} failed` : `Done: ${jobs.length} change${jobs.length === 1 ? '' : 's'}.`;
     el('cmpBulk').hidden = false;
+    if (failed.length) confirmDialog({ title: `${failed.length} of ${jobs.length} failed`, intro: `${jobs.length - failed.length} change${jobs.length - failed.length === 1 ? '' : 's'} went through. These did not (they stay selected, so you can try again):`,
+      list: { items: failed.slice(0, 15).map(item => `<b>${esc(item.name)}</b><span class="vx-err">${esc(item.error)}</span>`), more: Math.max(0, failed.length - 15) }, confirmText: 'OK', alertOnly: true });
+    else say(`Done: ${jobs.length} change${jobs.length === 1 ? '' : 's'}`);
   }
 
   body.addEventListener('click', event => {
