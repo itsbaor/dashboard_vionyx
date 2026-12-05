@@ -26,7 +26,7 @@ const r2 = {
 
 // ---- fake Meta
 const videos = new Map([['500100', 'ready']]);
-const posts = [];
+const posts = [], pageReads = [];
 let nextId = 700000, rejectAdset = false, fileUrls = 0;
 globalThis.fetch = async (resource, options = {}) => {
   const url = new URL(resource);
@@ -57,7 +57,10 @@ globalThis.fetch = async (resource, options = {}) => {
   if (path === account || path === other) return Response.json({ id: path, currency: 'USD', account_status: 1 });
   if (path === account + '/advertisable_applications') return Response.json({ data: [{ id: '300001' }] });
   if (path === other + '/advertisable_applications') return Response.json({ data: [] });
-  if (path === '400001') return Response.json({ id: '400001' });
+  if (path === '400001') { pageReads.push(path); return Response.json({ id: '400001' }); }
+  if (path === account + '/promote_pages') return Response.json({ data: [{ id: '400001' }] });
+  if (path === other + '/promote_pages') return Response.json({ data: [] });
+  if (path === 'me/accounts') return Response.json({ data: [{ id: '400001', name: 'Fixture Page' }] });
   if (path === account + '/advideos') return Response.json({ data: [...videos].map(([id, state]) => ({ id, status: { video_status: state }, picture: 'https://example.test/p.jpg', thumbnails: { data: [{ uri: 'https://example.test/t.jpg', is_preferred: true }] } })) });
   throw new Error('Unexpected GET ' + path);
 };
@@ -114,6 +117,8 @@ assert.equal(byKey.c1.ok, true);
 assert.match(byKey.bad.issues[0], /Facebook Page/);
 assert.match(byKey.noapp.issues[0], /cannot be advertised/);
 assert.match(byKey.foreign.issues[0], /another ad account/);
+// The Page is found in the ad account's own list; only the account that does not list it reads the Page by ID.
+assert.ok(pageReads.length <= 1);
 // A real submit with one broken campaign creates nothing.
 result = await call('/api/meta-jobs/submit', member, { campaigns: [campaign, { key: 'bad', account, adsets: [{ input: { ...base, pageId: '' }, media: [{ lib: LIB, name: 'x' }] }] }] });
 assert.equal(result.status, 400);

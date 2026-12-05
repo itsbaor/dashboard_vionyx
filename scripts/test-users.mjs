@@ -31,6 +31,7 @@ globalThis.fetch = async (resource, options = {}) => {
   if (path === 'me/adaccounts') return Response.json({ data: [{ id: account, name: 'Fixture account', currency: 'VND', account_status: 1 }] });
   if (path === account) return Response.json({ id: path, currency: 'VND', account_status: 1 });
   if (path === '300001') return Response.json({ id: path });
+  if (path === account + '/promote_pages') return Response.json({ data: [{ id: '300001' }] });
   if (path === account + '/campaigns') return Response.json({ data: [...entities.values()].filter(item => item.objective) });
   if (entities.has(path)) return Response.json(entities.get(path));
   throw new Error('Unexpected fixture path ' + path);
@@ -93,7 +94,7 @@ assert.deepEqual(await me(ua), { email: 'ducanh', role: 'ua', name: 'Đức Anh'
 assert.equal((await call('/api/users', { cookies: ua })).status, 403);
 assert.equal((await call('/api/meta-activity', { cookies: ua })).status, 403);
 
-assert.deepEqual(await (await call('/api/meta/session', { cookies: ua })).json(), { connected: true, shared: true, name: 'Fixture system user', team_error: '' });
+assert.deepEqual((({ app_usage, ...rest }) => rest)(await (await call('/api/meta/session', { cookies: ua })).json()), { connected: true, shared: true, name: 'Fixture system user', team_error: '' });
 const input = {
   requestId: crypto.randomUUID(), account, name: 'V004 | VN | test', goal: 'APP_INSTALLS', appId: '300002',
   storeUrl: 'https://play.google.com/store/apps/details?id=com.example.install', countries: ['VN'],

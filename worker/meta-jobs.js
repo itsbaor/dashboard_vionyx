@@ -138,9 +138,14 @@ async function jobReadiness(token, spec, memo) {
   });
   if (apps.error) issues.push('Could not list the apps of this ad account: ' + apps.error.message);
   else if (!apps.value.includes(String(first.appId))) issues.push(`App ${first.appId} cannot be advertised from this ad account. Add the ad account to the app in Meta, or pick another account.`);
-  for (const pageId of new Set(spec.adsets.filter(set => set.input.media !== 'existing').map(set => String(set.input.pageId)))) {
-    const page = await once('page:' + pageId, () => metaGraph(token, pageId, { params: { fields: 'id' } }));
-    if (page.error) issues.push(`Page ${pageId} cannot be used with the team token: ${page.error.message}`);
+  const pageIds = new Set(spec.adsets.filter(set => set.input.media !== 'existing').map(set => String(set.input.pageId)));
+  if (pageIds.size) {
+    const pages = await once('pages:' + spec.account, () => metaPromotePages(token, spec.account));
+    if (pages.error) issues.push('Could not list the Pages of this ad account: ' + pages.error.message);
+    else for (const pageId of pageIds) {
+      const page = await once(`page:${spec.account}:${pageId}`, () => metaPageCheck(token, spec.account, pageId, pages.value));
+      if (page.error) issues.push(`Page ${pageId}: ${page.error.message}`);
+    }
   }
   return issues;
 }

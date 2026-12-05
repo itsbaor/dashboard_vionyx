@@ -79,6 +79,47 @@ async function metaLogError(entry) {
     metaLogReady = null;
   }
 }
+// Calls on an ad account count against that account's large Meta limit. Any other call (a Page, a video read by
+// its ID, me) counts against the app's hourly limit: about 200 calls for a system-user token. Optional calls of
+// that kind are skipped while the app is near its limit, so the calls that create campaigns keep working.
+// The level Meta reports is shared by every worker instance through D1.
+const META_APP_SOFT = 70, META_APP_BLOCK = 15 * 60000;
+let metaApp = { pct: 0, at: 0, blocked: 0 }, metaAppRead = 0, metaAppSaved = null;
+async function metaAppFlags() {
+  await metaLogDb.prepare('CREATE TABLE IF NOT EXISTS meta_flags (key TEXT PRIMARY KEY, value TEXT NOT NULL)').run();
+}
+async function metaAppState() {
+  if (metaLogDb && Date.now() - metaAppRead > 30000) {
+    metaAppRead = Date.now();
+    try {
+      await metaAppFlags();
+      const row = await metaLogDb.prepare("SELECT value FROM meta_flags WHERE key = 'app_usage'").first();
+      const shared = row ? JSON.parse(row.value) : null;
+      if (shared?.at > metaApp.at) metaApp = { ...metaApp, pct: shared.pct, at: shared.at };
+      if (shared?.blocked > metaApp.blocked) metaApp.blocked = shared.blocked;
+    } catch {}
+  }
+  return metaApp;
+}
+async function metaAppBusy() {
+  const state = await metaAppState(), now = Date.now();
+  return now < state.blocked || (now - state.at < META_APP_BLOCK && state.pct >= META_APP_SOFT);
+}
+async function metaAppNote(pct, blocked = 0) {
+  const now = Date.now();
+  metaApp = { pct: Number(pct) || 0, at: now, blocked: Math.max(metaApp.blocked, blocked) };
+  // Saved when the level moves by 10 points or the app gets blocked, not on every call.
+  if (!metaLogDb || (metaAppSaved && !blocked && Math.abs(metaAppSaved.pct - metaApp.pct) < 10 && now - metaAppSaved.at < 300000)) return;
+  metaAppSaved = { ...metaApp };
+  try {
+    await metaAppFlags();
+    await metaLogDb.prepare("INSERT OR REPLACE INTO meta_flags (key, value) VALUES ('app_usage', ?)").bind(JSON.stringify(metaApp)).run();
+  } catch {}
+}
+function metaAppPublic() {
+  const now = Date.now();
+  return { pct: now - metaApp.at < 3600000 ? metaApp.pct : null, at: metaApp.at || null, blocked_until: metaApp.blocked > now ? metaApp.blocked : null };
+}
 function metaThrottle(message, usage) {
   const wait = Math.max(usage?.regain_seconds || 0, usage?.reset_seconds || 0);
   const error = metaError(message + (wait ? ` Meta cho chạy lại sau khoảng ${Math.ceil(wait / 60)} phút.` : ''), 429);
@@ -111,6 +152,8 @@ async function metaGraph(token, path, { params = {}, body, timeout = 15000 } = {
   const payload = await response.json().catch(() => ({}));
   const usage = metaUsage(response.headers);
   if (usage) metaLastUsage = usage;
+  if (usage?.app) await metaAppNote(usage.app.calls, payload.error?.code === 4 ? Date.now() + META_APP_BLOCK : 0);
+  else if (payload.error?.code === 4) await metaAppNote(100, Date.now() + META_APP_BLOCK);
   if (!response.ok || payload.error || !Object.keys(payload).length) {
     const error = payload.error || {};
     const message = String(error.message || '').replaceAll(token, '[redacted]').slice(0, 300);
@@ -183,7 +226,7 @@ async function metaVideosFromAccount(token, account, ids, fields, pages = 4, acc
 }
 async function metaVideoPoll(token, account, ids) {
   const found = new Map([...await metaVideosFromAccount(token, account, ids, 'id,picture,length,status')].map(([id, video]) => [id, metaVideoRow(video)]));
-  const rest = ids.filter(id => !found.has(id)).slice(0, 3);
+  const rest = await metaAppBusy() ? [] : ids.filter(id => !found.has(id)).slice(0, 2);
   for (const video of await metaVideoStatus(token, rest, 'status,picture,length')) found.set(video.id, (({ thumbnails, ...row }) => row)(video));
   return ids.filter(id => found.has(id)).map(id => found.get(id));
 }
@@ -205,6 +248,63 @@ async function metaVideoThumbnails(token, spec, account) {
   }
 }
 
+// The Pages the token can use (me/accounts) cost calls of the app's small hourly limit, so the list is kept in
+// D1 for 6 hours and shared by everyone using that token. Near the limit an older list is used rather than none.
+const META_PAGES_TTL = 6 * 3600000, metaPagesMemo = new Map();
+async function metaTokenPages(token, refresh = false) {
+  const key = 'pages:' + await metaTeamKey(token);
+  let cached = metaPagesMemo.get(key) || null;
+  if (metaLogDb && !(cached && !refresh && Date.now() - cached.at < META_PAGES_TTL)) {
+    try {
+      await metaAppFlags();
+      const row = await metaLogDb.prepare('SELECT value FROM meta_flags WHERE key = ?').bind(key).first();
+      const stored = row ? JSON.parse(row.value) : null;
+      if (stored && stored.at > (cached?.at || 0)) cached = stored;
+    } catch {}
+  }
+  if (cached && ((!refresh && Date.now() - cached.at < META_PAGES_TTL) || await metaAppBusy())) return cached.rows;
+  try {
+    const rows = [];
+    let after = '';
+    for (let page = 0; page < 10; page++) {
+      const batch = await metaEdge(token, 'me/accounts', 'id,name', after);
+      rows.push(...batch.rows.map(row => ({ id: String(row.id), name: row.name || '' })));
+      if (!batch.next) break;
+      after = batch.next;
+    }
+    const fresh = { at: Date.now(), rows };
+    metaPagesMemo.set(key, fresh);
+    if (metaLogDb) await metaLogDb.prepare('INSERT OR REPLACE INTO meta_flags (key, value) VALUES (?, ?)').bind(key, JSON.stringify(fresh)).run().catch(() => {});
+    return rows;
+  } catch (error) {
+    if (cached) return cached.rows;
+    throw error;
+  }
+}
+// The Pages one ad account can run ads for: the account's own list (its own Meta limit) plus the token's Pages.
+async function metaAccountPages(token, account, refresh = false) {
+  const own = [];
+  let after = '';
+  for (let page = 0; page < 3; page++) {
+    const batch = await metaEdge(token, account + '/promote_pages', 'id,name', after);
+    own.push(...batch.rows.map(row => ({ id: String(row.id), name: row.name || '' })));
+    if (!batch.next) break;
+    after = batch.next;
+  }
+  const shared = await metaTokenPages(token, refresh).catch(error => { if (own.length) return []; throw error; });
+  const seen = new Set();
+  return [...own, ...shared].filter(row => !seen.has(row.id) && seen.add(row.id));
+}
+async function metaPromotePages(token, account) {
+  return new Set((await metaAccountPages(token, account)).map(row => row.id));
+}
+// A Page the account cannot list is read by its ID only while the app has room (some Business setups grant a
+// Page without listing it); otherwise the reason is given straight away.
+async function metaPageCheck(token, account, pageId, pages) {
+  if (pages.has(String(pageId))) return;
+  if (await metaAppBusy()) throw metaError(`Page ${pageId} is not one of the Pages ad account ${account} can advertise for. Pick another Page, or give the ad account access to it in Business Settings.`, 400);
+  await metaGraph(token, String(pageId), { params: { fields: 'id' } });
+}
 async function metaEdge(token, path, fields, after = '') {
   const params = { fields, limit: 100 };
   if (after) params.after = after;
@@ -575,7 +675,7 @@ async function metaCreate(session, account, input) {
   const created = {};
   try {
     if (spec.creatives.length) {
-      await metaGraph(token, spec.creatives[0].object_story_spec.page_id, { params: { fields: 'id' } });
+      await metaPageCheck(token, account, spec.creatives[0].object_story_spec.page_id, await metaPromotePages(token, account));
       if (spec.videos.length) await metaVideoThumbnails(token, spec, account);
     } else {
       const existing = await metaGraph(token, spec.creativeId, { params: { fields: 'id,account_id' } });
@@ -778,7 +878,10 @@ async function metaRoute(request, env, user) {
     }
     if (path === 'disconnect' && method === 'POST') return json({ connected: false }, 200, { 'set-cookie': metaCookie('', 0) });
     const session = team || await readMeta(request, env);
-    if (path === 'session' && method === 'GET') return json({ connected: Boolean(session), shared: Boolean(team), name: session?.name || '', team_error: team ? '' : metaTeamCache?.error || '' });
+    if (path === 'session' && method === 'GET') {
+      await metaAppState();
+      return json({ connected: Boolean(session), shared: Boolean(team), name: session?.name || '', team_error: team ? '' : metaTeamCache?.error || '', app_usage: metaAppPublic() });
+    }
     if (!session) return json({ error: 'Connect your Meta account first.' }, 401);
     const token = session.token;
     // Read-only check of the rate limits for one ad account, plus the recent Meta errors.
@@ -816,7 +919,13 @@ async function metaRoute(request, env, user) {
     const after = url.searchParams.get('after') || '';
     if (after.length > 1500) throw metaError('Invalid page cursor.');
     if (path === 'accounts' && method === 'GET') return json(await metaEdge(token, 'me/adaccounts', 'id,name,account_status,currency,timezone_name', after));
-    if (path === 'pages' && method === 'GET') return json(await metaEdge(token, 'me/accounts', 'id,name,tasks', after));
+    if (path === 'pages' && method === 'GET') {
+      // The ad account's own list first: it counts against the account's limit, not the app's small hourly one.
+      const account = String(url.searchParams.get('account') || ''), refresh = url.searchParams.get('refresh') === '1';
+      if (after) return json({ rows: [], next: '' });
+      if (/^act_\d{5,32}$/.test(account)) return json({ rows: await metaAccountPages(token, account, refresh), next: '' });
+      return json({ rows: await metaTokenPages(token, refresh), next: '' });
+    }
     if (path === 'overview' && method === 'GET') return json(await metaOverview(env, token, url.searchParams));
     if (path === 'locales' && method === 'GET') {
       const rows = await metaCached('locales', 86400000, async () => {

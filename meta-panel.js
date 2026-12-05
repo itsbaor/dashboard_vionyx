@@ -147,6 +147,17 @@ const metaPanel = (() => {
     get('connection-card').hidden = team;
     get('team').hidden = !team;
     get('team').textContent = team ? 'Team Meta · ' + session.name : '';
+    // How full the app's hourly Meta limit is (Pages, video reads…); campaign calls use each ad account's own limit.
+    const usage = session.app_usage || {};
+    get('team').dataset.limit = usage.blocked_until ? 'blocked' : usage.pct >= 70 ? 'high' : '';
+    get('team').title = '';
+    if (team && usage.blocked_until) {
+      get('team').textContent += ` · Meta app limit reached, back ~${new Date(usage.blocked_until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+      get('team').title = 'Meta paused calls that count against the app’s hourly limit. Creating campaigns uses each ad account’s own limit and keeps working; Page lists come from the ad account.';
+    } else if (team && usage.pct != null) {
+      get('team').textContent += ` · Meta app limit ${Math.round(usage.pct)}%`;
+      get('team').title = 'Share of the Meta app’s hourly call limit used in the last hour. Above 70% the dashboard skips optional calls.';
+    }
     get('entry').hidden = session.connected;
     get('disconnect').hidden = !session.connected || Boolean(session.shared);
     get('workspace').hidden = !session.connected;
@@ -290,7 +301,7 @@ const metaPanel = (() => {
     field('appId').value = app.id;
     field('storeUrl').value = app.storeUrl;
   }
-  async function loadAssets() {
+  async function loadAssets(refresh = false) {
     const generation = ++assetGeneration;
     const account = current()?.id;
     if (!account) return;
@@ -299,7 +310,7 @@ const metaPanel = (() => {
       ? [['creativeId', 'assets', 'existing', 'id', 'name', 'Select a creative']]
       : [['pageId', 'pages', '', 'id', 'name', 'Select a Page'], [mode === 'video' ? 'thumbnailHash' : 'imageHash', 'assets', 'image', 'hash', 'name', mode === 'video' ? 'Auto · each video uses its own Meta thumbnail' : 'Images']];
     if (mode === 'video') tasks.push(['videoId', 'assets', 'video', 'id', 'title', 'Videos']);
-    const results = await Promise.allSettled(tasks.map(task => collect(task[1], { account, type: task[2] })));
+    const results = await Promise.allSettled(tasks.map(task => collect(task[1], { account, type: task[2], ...(refresh && task[1] === 'pages' && { refresh: 1 }) })));
     if (generation !== assetGeneration || current()?.id !== account) return;
     results.forEach((result, index) => {
       const [key, , kind, id, name, placeholder] = tasks[index];
@@ -574,7 +585,7 @@ const metaPanel = (() => {
     for (const box of get('locale-list').querySelectorAll('input')) box.checked = false;
     get('locale-summary').textContent = localeSummary();
   };
-  get('load-assets').onclick = () => loadAssets();
+  get('load-assets').onclick = () => loadAssets(true);
   const mediaKind = () => field('media').value === 'video' ? 'video' : 'image';
   const mediaSelect = () => field(mediaKind() === 'video' ? 'videoId' : 'imageHash');
   const mediaChosen = () => [...mediaSelect().selectedOptions].filter(option => option.value);
@@ -794,7 +805,8 @@ const metaPanel = (() => {
   async function pollVideos(soon = false) {
     clearTimeout(pollTimer);
     const account = current()?.id;
-    const waiting = () => [...field('videoId').options].map(option => option.value)
+    // Only the videos picked for this ad set are watched: each poll costs Meta calls.
+    const waiting = () => [...field('videoId').selectedOptions].map(option => option.value)
       .filter(id => id && mediaInfo.has('video:' + id) && !mediaInfo.get('video:' + id).ready && mediaInfo.get('video:' + id).state !== 'error');
     if (!account || !waiting().length) return;
     if (soon) { pollTimer = setTimeout(() => pollVideos(), 4000); return; }
@@ -805,7 +817,7 @@ const metaPanel = (() => {
         const key = 'video:' + video.id, known = mediaInfo.get(key) || {};
         mediaInfo.set(key, { ...known, ready: video.ready, state: video.state, length: video.length || known.length, thumb: video.thumb || known.thumb });
       }
-      pollDelay = 10000;
+      pollDelay = 20000;
       if (mediaKind() === 'video') renderMedia();
     } catch (error) {
       // Meta rate limit: back off instead of hammering the ad account.
@@ -1602,10 +1614,11 @@ const metaPanel = (() => {
     const bad = markLocal(list);
     const ready = list.filter(c => !issues[c.id]);
     setSubmitting(true, 'Checking…');
+    message(`Checking ${list.length} campaign${list.length === 1 ? '' : 's'} with Meta…`, false, 'create-result');
     try {
       if (ready.length) await sendJobs(ready, true);
       const failed = list.filter(c => issues[c.id]).length;
-      message(failed ? `${failed} of ${list.length} campaign${list.length === 1 ? '' : 's'} need${failed === 1 ? 's' : ''} a fix (marked ⚠ in the tree). Click one to see why.` : `All ${list.length} campaign${list.length === 1 ? '' : 's'} passed the check with Meta (account, app, Page, every field). Nothing was created.`, Boolean(failed), 'create-result');
+      message(failed ? `${failed} of ${list.length} campaign${list.length === 1 ? '' : 's'} need${failed === 1 ? 's' : ''} a fix (marked ⚠ in the tree). Click one to see why.` : `All ${list.length} campaign${list.length === 1 ? '' : 's'} passed the check: ad account active, app and Page usable on Meta, settings valid. Nothing was created; Meta checks each item again (validate_only) right before creating it.`, Boolean(failed), 'create-result');
     } catch (error) { message(error.message, true, 'create-result'); }
     finally { setSubmitting(false); showLevel(level()); }
     return bad;

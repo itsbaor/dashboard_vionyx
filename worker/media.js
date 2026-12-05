@@ -330,6 +330,8 @@ async function metaPush(env, token, account, input, origin = '') {
     // A copy made in the last 30 days is trusted without asking Meta (each check costs a call of the app's
     // hourly limit, and copying a batch again used to check every file).
     if (Date.now() - Number(known.created_at) < 30 * 86400000) return { done: true, kind: 'video', id: known.meta_id };
+    // Reading the video by its ID counts against the app's small hourly Meta limit: near that limit the copy is trusted.
+    if (await metaAppBusy()) return { done: true, kind: 'video', id: known.meta_id };
     // Only a video Meta says is gone is uploaded again; a throttled or failed check is reported instead.
     const alive = await metaGraph(token, known.meta_id, { params: { fields: 'id' } }).catch(error => {
       if (error.status === 400) return null;

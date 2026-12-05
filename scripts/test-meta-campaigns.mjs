@@ -16,7 +16,9 @@ const readOnlyToken = 'read-only-token-for-local-mock-only-123456789012345';
 const account = 'act_100001';
 const entities = new Map();
 const events = [];
-const videoReads = [];
+const videoReads = [], pageReads = [];
+let tokenPageReads = 0;
+const noUsage = ({ app_usage, ...rest }) => rest;
 const bearers = [];
 const idByEdge = { campaigns: '100002', adsets: '100003', adcreatives: '100004', ads: '100005' };
 const success = data => Response.json(data);
@@ -91,7 +93,9 @@ globalThis.fetch = async (resource, options = {}) => {
     return success({ data: [{ key: 24, name: 'English (UK)' }, { key: 1001, name: 'English (All)' }, { key: 6, name: 'English (US)' }] });
   }
   if ([account, 'act_999999'].includes(path)) return success({ id: path, currency: 'VND', account_status: 1 });
-  if (path === '300001') return success({ id: path });
+  if (path === '300001') { pageReads.push(path); return success({ id: path }); }
+  if (path === account + '/promote_pages') return success({ data: [{ id: '300001', name: 'Fixture Page' }] });
+  if (path === 'me/accounts') { tokenPageReads++; return success({ data: [{ id: '300001', name: 'Fixture Page' }, { id: '300002', name: 'Team Page' }] }); }
   if (path === account + '/advertisable_applications') {
     assert.equal(url.searchParams.get('fields'), 'id,name,object_store_urls');
     return success({ data: [
@@ -228,12 +232,12 @@ assert.deepEqual((await partial.json()).created, { campaign: '100002', adset: '1
 rejectCreative = false;
 
 const readOnlyEnv = { ...env, META_SPEND_TOKEN: readOnlyToken };
-assert.deepEqual(await (await call('/api/meta/session', { cookies: dashboardCookie, environment: readOnlyEnv })).json(),
+assert.deepEqual(noUsage(await (await call('/api/meta/session', { cookies: dashboardCookie, environment: readOnlyEnv })).json()),
   { connected: false, shared: false, name: '', team_error: 'permission' });
 assert.equal((await (await call('/api/meta/session', { cookies, environment: readOnlyEnv })).json()).connected, true);
 
 const spendEnv = { ...env, META_SPEND_TOKEN: teamToken };
-assert.deepEqual(await (await call('/api/meta/session', { cookies: dashboardCookie, environment: spendEnv })).json(),
+assert.deepEqual(noUsage(await (await call('/api/meta/session', { cookies: dashboardCookie, environment: spendEnv })).json()),
   { connected: true, shared: true, name: 'Fixture system user', team_error: '' });
 
 const teamEnv = { ...env, META_SPEND_TOKEN: readOnlyToken, META_MANAGE_TOKEN: teamToken };
@@ -241,9 +245,17 @@ bearers.length = 0;
 const teamSession = await call('/api/meta/session', { cookies: dashboardCookie, environment: teamEnv });
 const teamText = await teamSession.text();
 assert.equal(teamText.includes(teamToken), false);
-assert.deepEqual(JSON.parse(teamText), { connected: true, shared: true, name: 'Fixture system user', team_error: '' });
+assert.deepEqual(noUsage(JSON.parse(teamText)), { connected: true, shared: true, name: 'Fixture system user', team_error: '' });
 assert.equal((await call('/api/meta/session', { environment: teamEnv })).status, 401);
 const teamAccounts = await call('/api/meta/accounts', { cookies: dashboardCookie, environment: teamEnv });
+// Pages come from the ad account (its own Meta limit), not from me/accounts (the app's small hourly limit).
+const readsBefore = tokenPageReads;
+const teamPages = await (await call('/api/meta/pages?account=' + account, { cookies: dashboardCookie, environment: teamEnv })).json();
+assert.deepEqual(teamPages.rows.map(item => item.name), ['Fixture Page', 'Team Page']);
+// The token's own Pages (me/accounts, the app's hourly limit) are kept in D1 and shared: a second open asks Meta nothing.
+await call('/api/meta/pages?account=' + account, { cookies: dashboardCookie, environment: teamEnv });
+assert.equal(tokenPageReads - readsBefore, 1);
+assert.equal(pageReads.length, 0, 'a listed Page is never read by its ID');
 assert.equal(teamAccounts.status, 200);
 assert.equal((await teamAccounts.json()).rows[0].id, account);
 const teamConnect = await call('/api/meta/connect', { cookies: dashboardCookie, environment: teamEnv, data: { token } });
@@ -324,6 +336,8 @@ Date.now = () => realNow() + 3600000;
 teamThrottled = true;
 const throttledSession = await (await call('/api/meta/session', { cookies: dashboardCookie, environment: teamEnv })).json();
 assert.deepEqual([throttledSession.connected, throttledSession.shared, throttledSession.team_error], [true, true, '']);
+// Meta's #4 (the app's hourly limit) is remembered, so optional calls stop and the badge says when it lifts.
+assert.ok(throttledSession.app_usage.blocked_until > Date.now());
 teamThrottled = false;
 Date.now = realNow;
 
