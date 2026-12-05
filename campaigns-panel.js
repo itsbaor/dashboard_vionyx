@@ -21,21 +21,25 @@ function confirmDialog({ title, intro = '', rows = [], list = null, warn = '', c
 }
 const notifyError = (title, error) => confirmDialog({ title, intro: esc(error?.message || String(error)), confirmText: 'OK', tone: 'primary', alertOnly: true });
 
-// Adds a search box to a long <select> (apps, UAs). The select stays the source of truth: picking an item sets
-// its value and fires 'change', so existing handlers keep working; options rewritten later are picked up on open.
-function searchSelect(select) {
+// Adds a search box to a long <select> (apps, UAs, Pages, creatives). The select stays the source of truth: picking
+// an item sets its value and fires 'change', so existing handlers keep working. The button follows the select when
+// code sets its value, rewrites its options, disables it or resets its form.
+function searchSelect(select, { full = false } = {}) {
   const box = document.createElement('div'), trigger = document.createElement('button'), menu = document.createElement('div');
-  box.className = 'ss-box'; trigger.type = 'button'; trigger.className = 'select ss-trigger'; menu.className = 'ss-menu'; menu.hidden = true;
+  box.className = 'ss-box' + (full ? ' ss-full' : ''); trigger.type = 'button'; trigger.className = 'select ss-trigger'; menu.className = 'ss-menu'; menu.hidden = true;
+  trigger.setAttribute('aria-haspopup', 'listbox'); trigger.setAttribute('aria-expanded', 'false');
+  if (select.getAttribute('aria-describedby')) trigger.setAttribute('aria-describedby', select.getAttribute('aria-describedby'));
+  if (select.getAttribute('aria-label')) trigger.setAttribute('aria-label', select.getAttribute('aria-label'));
   menu.innerHTML = '<input type="search" placeholder="Search…" aria-label="Search"><div class="ss-list" role="listbox"></div>';
   select.hidden = true; select.after(box); box.append(trigger, menu, select);
   const input = menu.querySelector('input'), list = menu.querySelector('.ss-list');
   let active = 0;
-  const label = () => { trigger.textContent = select.selectedOptions[0]?.text || select.options[0]?.text || ''; trigger.dataset.active = String(Boolean(select.value)); };
+  const label = () => { trigger.textContent = select.selectedOptions[0]?.text || select.options[0]?.text || ''; trigger.title = trigger.textContent; trigger.dataset.active = String(Boolean(select.value)); trigger.disabled = select.disabled; };
   const shown = () => { const q = input.value.trim().toLowerCase(); return [...select.options].filter(o => !q || o.text.toLowerCase().includes(q) || o.value.toLowerCase().includes(q)); };
   const draw = () => {
     const items = shown();
     active = Math.min(active, Math.max(0, items.length - 1));
-    list.innerHTML = items.length ? items.map((o, i) => `<button type="button" role="option" data-v="${esc(o.value)}" aria-selected="${o.value === select.value}" class="${i === active ? 'ss-active' : ''}">${esc(o.text)}</button>`).join('') : '<div class="ss-empty">Nothing found</div>';
+    list.innerHTML = items.length ? items.map((o, i) => `<button type="button" role="option" data-v="${esc(o.value)}" title="${esc(o.text)}" aria-selected="${o.value === select.value}" class="${i === active ? 'ss-active' : ''}">${esc(o.text)}</button>`).join('') : '<div class="ss-empty">Nothing found</div>';
   };
   const close = () => { menu.hidden = true; trigger.setAttribute('aria-expanded', 'false'); };
   const pick = value => { close(); if (select.value !== value) { select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })); } label(); trigger.focus(); };
@@ -47,9 +51,15 @@ function searchSelect(select) {
     else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); if (items.length) { active = (active + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length; draw(); list.querySelector('.ss-active')?.scrollIntoView({ block: 'nearest' }); } }
     else if (event.key === 'Enter') { event.preventDefault(); if (items[active]) pick(items[active].value); }
   };
-  list.onclick = event => { const b = event.target.closest('[data-v]'); if (b) pick(b.dataset.v); };
+  list.onclick = event => { event.preventDefault(); const b = event.target.closest('[data-v]'); if (b) pick(b.dataset.v); };
+  menu.addEventListener('click', event => event.preventDefault());
   document.addEventListener('click', event => { if (!menu.hidden && !box.contains(event.target)) close(); });
-  new MutationObserver(label).observe(select, { childList: true, subtree: true });
+  new MutationObserver(label).observe(select, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] });
+  for (const prop of ['value', 'selectedIndex']) {
+    const native = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, prop);
+    Object.defineProperty(select, prop, { configurable: true, get() { return native.get.call(this); }, set(v) { native.set.call(this, v); label(); } });
+  }
+  select.form?.addEventListener('reset', () => setTimeout(label));
   select.addEventListener('change', label);
   label();
   return { refresh: label };

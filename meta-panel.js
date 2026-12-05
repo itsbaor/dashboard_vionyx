@@ -571,6 +571,11 @@ const metaPanel = (() => {
     if (!get('account-menu').hidden && !get('account-picker').contains(event.target)) toggleAccounts(false);
   });
   get('app-pick').onchange = pickApp;
+  // Long lists (apps, Pages, images, creatives, templates) get a search box.
+  searchSelect(get('app-pick'), { full: true });
+  for (const key of ['pageId', 'thumbnailHash', 'creativeId']) searchSelect(field(key), { full: true });
+  searchSelect(editField('creativeId'), { full: true });
+  searchSelect(get('template-pick'));
   get('search').oninput = () => render();
   get('status-filter').onchange = () => render();
   get('refresh').onclick = () => loadRows();

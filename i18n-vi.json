@@ -2310,5 +2310,13 @@
 {
 "re": "^(.*?)Meta \\(#80004\\): this ad account is being rate-limited\\. Wait a few minutes and try again\\. Meta allows retries again in about (\\d+) min\\.$",
 "vi": "$1Meta (#80004): ad account đang bị giới hạn số lần gọi API. Đợi vài phút rồi thử lại. Meta cho chạy lại sau khoảng $2 phút."
+},
+{
+"en": "Search…",
+"vi": "Tìm…"
+},
+{
+"en": "Nothing found",
+"vi": "Không tìm thấy"
 }
 ]

@@ -160,6 +160,7 @@ const usersPanel = (() => {
   };
   get('secret-hide').onclick = hideSecret;
   get('activity-filter').onchange = loadActivity;
+  searchSelect(get('activity-filter'));
   get('activity-refresh').onclick = loadActivity;
   return {
     open: () => run(async () => {
