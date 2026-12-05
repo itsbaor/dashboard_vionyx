@@ -49,6 +49,8 @@ async function mediaSchema(db) {
   if (!mediaSchemaReady) {
     mediaSchemaReady = db.batch(MEDIA_SCHEMA.map(sql => db.prepare(sql)))
       .then(() => db.prepare('ALTER TABLE media_library ADD COLUMN part_size INTEGER').run().catch(() => {}))
+      // private = 1: uploaded under "Mine", seen and used only by its uploader (and admins).
+      .then(() => db.prepare('ALTER TABLE media_library ADD COLUMN private INTEGER NOT NULL DEFAULT 0').run().catch(() => {}))
       .catch(error => {
       mediaSchemaReady = null;
       throw error;
@@ -70,12 +72,18 @@ async function mediaRow(env, id) {
 }
 
 const mediaOwner = (user, row) => user.role === 'admin' || row.uploaded_by === user.email;
+const mediaSeen = (user, row) => !Number(row.private) || mediaOwner(user, row);
+async function mediaVisible(env, user, id) {
+  const row = await mediaRow(env, id);
+  if (!mediaSeen(user, row)) throw mediaError('This media item no longer exists.', 404);
+  return row;
+}
 
 function mediaPublic(row, metaIds = {}) {
   return {
     id: row.id, kind: row.kind, name: row.name, type: row.type, size: row.size,
     duration: row.duration || 0, width: row.width || 0, height: row.height || 0,
-    thumb: row.has_thumb ? '/api/media/thumb/' + row.id : '', uploaded_by: row.uploaded_by,
+    thumb: row.has_thumb ? '/api/media/thumb/' + row.id : '', uploaded_by: row.uploaded_by, private: Boolean(Number(row.private)),
     created_at: row.created_at, meta_id: metaIds[row.id] || '',
     kept_until: Number(row.created_at) + MEDIA_KEEP, original: mediaKept(row),
     accounts: String(row.account_ids || '').split(',').filter(Boolean)
@@ -116,7 +124,8 @@ async function mediaRoute(request, env, user) {
       const kind = url.searchParams.get('kind');
       if (!['video', 'image', 'all'].includes(kind)) throw mediaError('Choose video, image or all.');
       const { results } = await env.DB.prepare(`SELECT media_library.*, (SELECT group_concat(account_id) FROM media_meta WHERE media_meta.media_id = media_library.id) AS account_ids
-        FROM media_library WHERE status = 'ready' AND (? = 'all' OR kind = ?) ORDER BY created_at DESC LIMIT 2000`).bind(kind, kind).all();
+        FROM media_library WHERE status = 'ready' AND (? = 'all' OR kind = ?) AND (private = 0 OR uploaded_by = ? OR ? = 1)
+        ORDER BY created_at DESC LIMIT 2000`).bind(kind, kind, user.email, user.role === 'admin' ? 1 : 0).all();
       const account = String(url.searchParams.get('account') || '');
       let metaIds = {};
       if (/^act_\d{5,32}$/.test(account)) {
@@ -126,14 +135,14 @@ async function mediaRoute(request, env, user) {
       return json({ rows: results.map(row => mediaPublic(row, metaIds)), part_size: MEDIA_PART });
     }
     if (method === 'GET' && path === 'item') {
-      const row = await mediaRow(env, url.searchParams.get('id'));
+      const row = await mediaVisible(env, user, url.searchParams.get('id'));
       if (row.status !== 'ready') throw mediaError('This file is still uploading.', 409);
       const { results } = await env.DB.prepare('SELECT account_id, meta_id, created_at FROM media_meta WHERE media_id = ? ORDER BY created_at DESC').bind(row.id).all();
       return json({ item: mediaPublic({ ...row, account_ids: results.map(item => item.account_id).join(',') }), copies: results });
     }
     // Original file for preview (supports Range so videos can seek) or download.
     if (method === 'GET' && path.startsWith('file/')) {
-      const row = await mediaRow(env, path.slice('file/'.length));
+      const row = await mediaVisible(env, user, path.slice('file/'.length));
       return mediaServe(request, env, row, url.searchParams.get('download') === '1');
     }
     if (method === 'POST' && path === 'rename') {
@@ -145,8 +154,16 @@ async function mediaRoute(request, env, user) {
       await env.DB.prepare('UPDATE media_library SET name = ? WHERE id = ?').bind(name, row.id).run();
       return json({ ok: true, name });
     }
+    if (method === 'POST' && path === 'visibility') {
+      const input = await mediaJson(request);
+      const row = await mediaRow(env, input.id);
+      if (!mediaOwner(user, row)) throw mediaError('Only the uploader or an admin can change who sees this file.', 403);
+      if (typeof input.private !== 'boolean') throw mediaError('Choose Mine or Whole team.');
+      await env.DB.prepare('UPDATE media_library SET private = ? WHERE id = ?').bind(input.private ? 1 : 0, row.id).run();
+      return json({ ok: true, private: input.private });
+    }
     if (method === 'GET' && path.startsWith('thumb/')) {
-      const row = await mediaRow(env, path.slice('thumb/'.length));
+      const row = await mediaVisible(env, user, path.slice('thumb/'.length));
       const object = row.has_thumb && await env.MEDIA.get(mediaThumbKey(row.id));
       if (!object) throw mediaError('No thumbnail.', 404);
       return new Response(object.body, { headers: { ...SECURITY_HEADERS, 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=86400' } });
@@ -160,12 +177,13 @@ async function mediaRoute(request, env, user) {
       if (!Number.isSafeInteger(size) || size <= 0 || size > max) throw mediaError(kind === 'video' ? 'Videos can be up to 4 GB.' : 'Images can be up to 30 MB.');
       const name = mediaName(input.name) || 'Untitled';
       const id = crypto.randomUUID();
+      const hidden = input.private === true ? 1 : 0;
       const upload = await env.MEDIA.createMultipartUpload(mediaKey(id), { httpMetadata: { contentType: type }, customMetadata: { name, uploaded_by: user.email } });
-      await env.DB.prepare(`INSERT INTO media_library (id, kind, name, type, size, upload_id, status, duration, width, height, uploaded_by, created_at, part_size)
-        VALUES (?, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?)`).bind(
+      await env.DB.prepare(`INSERT INTO media_library (id, kind, name, type, size, upload_id, status, duration, width, height, uploaded_by, created_at, part_size, private)
+        VALUES (?, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?)`).bind(
         id, kind, name, type, size, upload.uploadId,
         mediaNumber(input.duration, 86400), mediaNumber(input.width, 20000) && Math.round(input.width), mediaNumber(input.height, 20000) && Math.round(input.height),
-        user.email, Date.now(), MEDIA_PART
+        user.email, Date.now(), MEDIA_PART, hidden
       ).run();
       return json({ id, part_size: MEDIA_PART, parts: Math.ceil(size / MEDIA_PART) }, 201);
     }
@@ -225,6 +243,16 @@ async function mediaRoute(request, env, user) {
   } catch (error) {
     return json({ error: error.status ? error.message : 'Unable to complete the media request.' }, error.status || 500);
   }
+}
+
+async function mediaPrivateGuard(env, user, ids) {
+  if (!env.DB || !user || user.role === 'admin') return;
+  const wanted = [...new Set(ids.map(String).filter(id => MEDIA_ID.test(id)))];
+  if (!wanted.length) return;
+  await mediaReady(env);
+  const { results } = await env.DB.prepare(`SELECT name, uploaded_by FROM media_library WHERE private = 1 AND uploaded_by != ? AND id IN (${wanted.map(() => '?').join(',')})`)
+    .bind(user.email, ...wanted).all();
+  if (results.length) throw metaError(`“${results[0].name}” is ${results[0].uploaded_by}'s private file. Pick a file from your own or the team library.`, 403);
 }
 
 // Rows whose original has expired and that never reached any ad account point at nothing, and uploads
@@ -326,9 +354,10 @@ async function mediaLinkRoute(request, env) {
   }
 }
 
-async function metaPush(env, token, account, input, origin = '') {
+// Jobs check private files when they are submitted (mediaPrivateGuard); the browser's copy passes its user.
+async function metaPush(env, token, account, input, origin = '', user = null) {
   await mediaReady(env);
-  const row = await mediaRow(env, input.mediaId);
+  const row = user ? await mediaVisible(env, user, input.mediaId) : await mediaRow(env, input.mediaId);
   if (row.status !== 'ready') throw metaError('This file is still uploading to the library.', 409);
   const known = await env.DB.prepare('SELECT meta_id, created_at FROM media_meta WHERE media_id = ? AND account_id = ?').bind(row.id, account).first();
   if (known && !input.upload) {

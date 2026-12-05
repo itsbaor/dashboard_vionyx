@@ -92,11 +92,11 @@ const VionyxLibrary = (() => {
   // Uploads still open on the server, per file, so Retry continues from the first part not yet sent.
   const open = new Map();
   // progress(sent, total, secondsLeft) and state('retry' | 'offline' | 'resume' | 'finishing') report back to the caller's UI.
-  async function upload(file, { progress = () => {}, state = () => {} } = {}) {
+  async function upload(file, { progress = () => {}, state = () => {}, hidden = false } = {}) {
     let job = open.get(file);
     if (!job) {
       const info = await probe(file);
-      const started = await steady(() => post('upload/start', { name: file.name, type: file.type, size: file.size, duration: info.duration, width: info.width, height: info.height }), state);
+      const started = await steady(() => post('upload/start', { name: file.name, type: file.type, size: file.size, duration: info.duration, width: info.width, height: info.height, private: Boolean(hidden) }), state);
       if (info.thumb) fetch('/api/media/thumb?id=' + started.id, { method: 'PUT', headers: { 'content-type': 'image/jpeg' }, body: info.thumb }).catch(() => {});
       job = { id: started.id, size: started.part_size, count: started.parts, done: [], thumb: Boolean(info.thumb) };
       open.set(file, job);
@@ -295,7 +295,7 @@ const mediaLibrary = (() => {
     } else thumb.innerHTML = vxIcon(item.kind === 'video' ? 'play' : 'image');
     if (item.kind === 'video' && item.duration) thumb.append(element('span', 'ml-duration', clock(item.duration)));
     const name = element('span', 'ml-name', item.name);
-    const meta = element('span', 'ml-meta', `${megabytes(item.size)} · ${item.uploaded_by}`);
+    const meta = element('span', 'ml-meta', `${megabytes(item.size)} · ${item.uploaded_by}${item.private ? ' · Mine only' : ''}`);
     meta.append(element('small', 'ml-keep', keepText(item)));
     const count = item.accounts.length;
     const badge = element('span', 'ml-badge', count ? `On ${count} account${count === 1 ? '' : 's'}` : 'Not copied');
@@ -401,6 +401,7 @@ const mediaLibrary = (() => {
         if (problem) throw new Error(problem);
         ui.state.textContent = 'Preparing…';
         const item = await VionyxLibrary.upload(file, {
+          hidden: get('owner').value === 'me',
           progress: (sent, size, left) => {
             ui.bar.value = Math.floor(sent * 100 / size);
             ui.state.textContent = `${megabytes(sent)} / ${megabytes(size)}` + (left ? ` · ${clock(left)} left` : '');
@@ -480,6 +481,7 @@ const mediaLibrary = (() => {
     fact('Duration', item.kind === 'video' ? clock(item.duration) : '');
     fact('Dimensions', item.width ? `${item.width} × ${item.height}` : '');
     fact('Uploaded by', item.uploaded_by);
+    fact('Who sees it', item.private ? 'Only the uploader and admins' : 'Whole team');
     fact('Uploaded', new Date(item.created_at).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }));
     fact('Original', original
       ? 'Auto-deletes ' + new Date(item.kept_until).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
@@ -502,6 +504,18 @@ const mediaLibrary = (() => {
         } catch (error) { message(error.message, true); }
       };
       nodes.push(rename);
+      const share = element('button', 'btn', item.private ? 'Share with the whole team' : 'Make it mine only'); share.type = 'button';
+      share.onclick = async () => {
+        share.disabled = true;
+        try {
+          const result = await request('/api/media/visibility', { id, private: !item.private });
+          item.private = result.private;
+          render();
+          openDetail(id);
+          message(item.private ? 'Only you and admins see this file now.' : 'The whole team sees this file now.');
+        } catch (error) { share.disabled = false; message(error.message, true); }
+      };
+      nodes.push(share);
     }
     nodes.push(facts);
     const copies = element('div', 'ml-copies');
@@ -708,7 +722,10 @@ const mediaLibrary = (() => {
   // ---- wiring
   const savePrefs = () => localStorage.setItem(PREFS, JSON.stringify({ kind: get('kind').value, owner: get('owner').value, sort: get('sort').value }));
   get('search').oninput = render;
-  for (const key of ['kind', 'owner', 'sort']) get(key).onchange = () => { savePrefs(); render(); };
+  // Files uploaded while "Mine" is chosen stay private to the uploader; under "Whole team" they are shared.
+  const scopeNote = () => { get('scope').textContent = get('owner').value === 'me' ? 'Uploading to Mine: only you and admins will see these files.' : 'Uploading to the whole team library. Choose Mine below to keep files private.'; };
+  scopeNote();
+  for (const key of ['kind', 'owner', 'sort']) get(key).onchange = () => { savePrefs(); scopeNote(); render(); };
   get('select-all').onclick = () => {
     const rows = visible(), all = rows.length && rows.every(item => selected.has(item.id));
     for (const item of rows) if (all) selected.delete(item.id); else selected.add(item.id);

@@ -898,9 +898,10 @@ async function metaCreate(session, account, input) {
   }
 }
 
-async function metaUpdate(session, account, input) {
+async function metaUpdate(session, account, input, guard = null) {
   const { type, id, action } = input;
   const entity = await metaEntity(session.token, account, id, type);
+  if (guard) await guard(type === 'campaign' ? String(entity.id || id) : String(entity.campaign_id || ''));
   const body = {};
   if (action === 'status') {
     if (!['ACTIVE', 'PAUSED'].includes(input.status) || input.confirm !== true) throw metaError('Confirm the status change.');
@@ -1167,10 +1168,19 @@ async function metaRoute(request, env, user) {
       // The ad account's own list first: it counts against the account's limit, not the app's small hourly one.
       const account = String(url.searchParams.get('account') || ''), refresh = url.searchParams.get('refresh') === '1';
       if (after) return json({ rows: [], next: '' });
-      if (/^act_\d{5,32}$/.test(account)) return json({ rows: await metaAccountPages(await route(account), account, refresh), next: '' });
-      return json({ rows: await metaTokenPages(token, refresh), next: '' });
+      if (/^act_\d{5,32}$/.test(account)) return json({ rows: await metaPageTag(env, await metaAccountPages(await route(account), account, refresh)), next: '' });
+      if (url.searchParams.get('all') === '1' && session.shared) {
+        // Every Business Manager's Pages (the admin's Page assignment list); each list is cached like the single one.
+        const lists = await Promise.all([token, ...metaExtraTokens(env, token)].map((item, index) => index ? metaTokenPages(item, refresh).catch(() => []) : metaTokenPages(item, refresh)));
+        const seen = new Set();
+        return json({ rows: await metaPageTag(env, lists.flat().filter(row => !seen.has(String(row.id)) && seen.add(String(row.id)))), next: '' });
+      }
+      return json({ rows: await metaPageTag(env, await metaTokenPages(token, refresh)), next: '' });
     }
-    if (path === 'overview' && method === 'GET') return json(await metaOverviewAll(env, session, url.searchParams));
+    if (path === 'overview' && method === 'GET') {
+      const overview = await metaOverviewAll(env, session, url.searchParams);
+      return json({ ...overview, rows: await metaCreators(env, overview.rows || []) });
+    }
     if (path === 'locales' && method === 'GET') {
       const rows = await metaCached('locales', 86400000, async () => {
         const data = await metaGraph(token, 'search', { params: { type: 'adlocale', q: '', limit: 1000 } });
@@ -1216,8 +1226,9 @@ async function metaRoute(request, env, user) {
         return json({ entity, ...await metaEdge(token, entity.id + (child === 'adset' ? '/adsets' : '/ads'), META_FIELDS[child], after) });
       }
     }
-    if (method === 'POST' && path === 'push') return json(await metaPush(env, token, account, input, url.origin));
+    if (method === 'POST' && path === 'push') return json(await metaPush(env, token, account, input, url.origin, user));
     if (method === 'POST' && path === 'create') {
+      await metaPageGuard(env, user, [input.pageId]);
       const result = await metaRunOnce(session, input.requestId, async () => {
         const outcome = await metaCreate(routed, account, input);
         await metaOverviewForget(token);
@@ -1233,7 +1244,7 @@ async function metaRoute(request, env, user) {
     }
     if (method === 'POST' && path === 'update') {
       return json(await metaRunOnce(session, input.requestId, async () => {
-        const outcome = await metaUpdate(routed, account, input);
+        const outcome = await metaUpdate(routed, account, input, campaignId => metaCampaignGuard(env, user, campaignId));
         await metaOverviewForget(token);
         await metaLog(env, user, {
           action: input.action === 'status' ? (input.status === 'ACTIVE' ? 'turn_on' : 'turn_off') : 'edit',

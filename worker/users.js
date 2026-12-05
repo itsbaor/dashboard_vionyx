@@ -20,6 +20,13 @@ const USER_SCHEMA = [
     campaign_id TEXT,
     detail TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS meta_page_owner (
+    page_id TEXT PRIMARY KEY,
+    page_name TEXT,
+    username TEXT NOT NULL,
+    assigned_by TEXT NOT NULL,
+    assigned_at INTEGER NOT NULL
+  )`,
   'CREATE INDEX IF NOT EXISTS meta_activity_campaign ON meta_activity (campaign_id, action)',
   'CREATE INDEX IF NOT EXISTS meta_activity_user ON meta_activity (username, created_at)',
   'CREATE INDEX IF NOT EXISTS meta_activity_time ON meta_activity (created_at)'
@@ -135,10 +142,78 @@ async function metaCreators(env, rows) {
     const found = await userRows(env,
       `SELECT a.campaign_id, a.username, u.name FROM meta_activity a LEFT JOIN dashboard_users u ON u.username = a.username
        WHERE a.action = 'create' AND a.campaign_id IN (${ids.map(() => '?').join(',')})`, ...ids);
-    const creators = new Map(found.map(row => [row.campaign_id, row.name || row.username]));
-    return rows.map(row => creators.has(row.id) ? { ...row, created_by: creators.get(row.id) } : row);
+    const creators = new Map(found.map(row => [row.campaign_id, row]));
+    return rows.map(row => creators.has(row.id) ? { ...row, created_by: creators.get(row.id).name || creators.get(row.id).username, created_by_user: creators.get(row.id).username } : row);
   } catch {
     return rows;
+  }
+}
+
+// Campaigns created from this dashboard (by a job or the create form) belong to their creator: only that user
+// or an admin may change them. Campaigns made elsewhere (Ads Manager) stay open to everyone.
+async function metaCampaignGuard(env, user, campaignId) {
+  if (!env.DB || !user || user.role === 'admin' || !/^\d{5,32}$/.test(String(campaignId || ''))) return;
+  let row = null;
+  try {
+    [row] = await userRows(env, `SELECT a.username, u.name FROM meta_activity a LEFT JOIN dashboard_users u ON u.username = a.username
+      WHERE a.action = 'create' AND a.campaign_id = ? ORDER BY a.created_at LIMIT 1`, String(campaignId));
+  } catch {}
+  if (row && row.username !== user.email) throw metaError(`Only ${row.name || row.username}, who created this campaign, or an admin can change it.`, 403);
+}
+
+// Pages an admin gave to one user: only that user (or an admin) may advertise with them, so nobody runs ads on
+// a teammate's Page by mistake. A Page nobody was given stays open to everyone.
+async function metaPageOwners(env) {
+  if (!env.DB) return new Map();
+  try {
+    const rows = await userRows(env, `SELECT p.page_id, p.page_name, p.username, u.name FROM meta_page_owner p
+      LEFT JOIN dashboard_users u ON u.username = p.username`);
+    return new Map(rows.map(row => [String(row.page_id), row]));
+  } catch {
+    return new Map();
+  }
+}
+
+async function metaPageTag(env, rows) {
+  const owners = await metaPageOwners(env);
+  if (!owners.size) return rows;
+  return rows.map(row => {
+    const owner = owners.get(String(row.id));
+    return owner ? { ...row, owner: owner.username, owner_name: owner.name || owner.username } : row;
+  });
+}
+
+async function metaPageGuard(env, user, pageIds) {
+  if (!user || user.role === 'admin') return;
+  const ids = [...new Set(pageIds.map(String).filter(id => /^\d{5,32}$/.test(id)))];
+  if (!ids.length) return;
+  const owners = await metaPageOwners(env);
+  for (const id of ids) {
+    const owner = owners.get(id);
+    if (owner && owner.username !== user.email) {
+      throw metaError(`Page ${owner.page_name || id} is assigned to ${owner.name || owner.username}. Pick another Page, or ask an admin.`, 403);
+    }
+  }
+}
+
+const PASSWORD_MIN = 8, PASSWORD_MAX = 128;
+async function accountPasswordRoute(request, env, user) {
+  if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
+  if (request.headers.get('origin') !== new URL(request.url).origin) return json({ error: 'Invalid request origin.' }, 403);
+  if (user.role !== 'ua') return json({ error: "This account's password is set in the server settings. Ask the owner to change it." }, 409);
+  if (!env.DB) return json({ error: 'UA accounts are not configured.' }, 409);
+  try {
+    const input = await usersBody(request);
+    const current = String(input.current ?? ''), next = String(input.password ?? '');
+    if (next.length < PASSWORD_MIN || next.length > PASSWORD_MAX) throw userError(`The new password needs ${PASSWORD_MIN} to ${PASSWORD_MAX} characters.`);
+    if (next === current) throw userError('The new password is the same as the current one.');
+    if (!await uaLogin(env, user.email, current)) throw userError('The current password is incorrect.', 403);
+    const sealed = await sealedPassword(next);
+    await userRun(env, 'UPDATE dashboard_users SET password_hash = ?, password_salt = ?, updated_at = ? WHERE username = ?',
+      sealed.hash, sealed.salt, Date.now(), user.email);
+    return json({ ok: true });
+  } catch (error) {
+    return json({ error: error.status ? error.message : 'Unable to change the password.' }, error.status || 500);
   }
 }
 
@@ -157,6 +232,11 @@ async function usersBody(request) {
 
 async function usersRoute(request, env, user) {
   const url = new URL(request.url);
+  if (url.pathname === '/api/account/password') return accountPasswordRoute(request, env, user);
+  if (url.pathname === '/api/page-owners' && request.method === 'GET') {
+    const owners = await metaPageOwners(env);
+    return json({ rows: [...owners.values()].map(row => ({ page_id: row.page_id, page_name: row.page_name || '', username: row.username, name: row.name || row.username })) });
+  }
   if (user.role !== 'admin') return json({ error: 'Admin access required.' }, 403);
   if (!['GET', 'POST'].includes(request.method)) return json({ error: 'Method not allowed.' }, 405);
   if (request.method === 'POST' && request.headers.get('origin') !== url.origin) return json({ error: 'Invalid request origin.' }, 403);
@@ -171,6 +251,22 @@ async function usersRoute(request, env, user) {
          ${username ? 'WHERE a.username = ?' : ''} ORDER BY a.created_at DESC, a.id DESC LIMIT ?`,
         ...(username ? [username] : []), limit);
       return json({ rows: rows.map(row => ({ ...row, detail: JSON.parse(row.detail || '{}') })) });
+    }
+    if (url.pathname === '/api/page-owners') {
+      const input = await usersBody(request);
+      const pageId = String(input.pageId || '');
+      if (!/^\d{5,32}$/.test(pageId)) throw userError('Invalid Page ID.');
+      if (!input.username) {
+        await userRun(env, 'DELETE FROM meta_page_owner WHERE page_id = ?', pageId);
+        return json({ ok: true, page_id: pageId, username: '' });
+      }
+      const username = cleanUsername(input.username);
+      if (!(await userRows(env, 'SELECT username FROM dashboard_users WHERE username = ?', username)).length) throw userError('Unknown username.', 404);
+      const pageName = String(input.pageName || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 200);
+      await userRun(env, `INSERT INTO meta_page_owner (page_id, page_name, username, assigned_by, assigned_at) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (page_id) DO UPDATE SET page_name = excluded.page_name, username = excluded.username, assigned_by = excluded.assigned_by, assigned_at = excluded.assigned_at`,
+        pageId, pageName, username, user.email, Date.now());
+      return json({ ok: true, page_id: pageId, username });
     }
     if (url.pathname !== '/api/users') return json({ error: 'Not found.' }, 404);
     if (request.method === 'GET') {

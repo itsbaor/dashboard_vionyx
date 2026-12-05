@@ -6,7 +6,7 @@
   #media-library [hidden]{display:none!important}
   #media-library .ml-card{background:var(--paper,#fff);border:1px solid var(--line,#e5ebf4);border-radius:14px;padding:clamp(12px,2.2vw,20px);margin-bottom:14px;min-width:0}
   .ml-drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:132px;padding:16px;border:1.5px dashed #b9c5ff;border-radius:12px;background:#f7f8ff;color:#3f53c9;text-align:center;cursor:pointer;transition:background .15s,border-color .15s}
-  .ml-drop b{font-size:15px}.ml-drop small{color:var(--muted,#8290a5);font-size:12.5px}
+  .ml-drop b{font-size:15px}.ml-drop small{color:var(--muted,#8290a5);font-size:12.5px}.ml-drop .ml-scope{color:inherit;font-weight:600}
   .ml-drop[data-compact="true"]{flex-direction:row;min-height:52px;gap:10px;padding:10px 14px}
   .ml-drop[data-compact="true"] small{display:none}
   .ml-drop:hover,.ml-drop.dragging{background:#ebefff;border-color:#5d75ef}
@@ -110,6 +110,7 @@
     <label class="ml-drop" id="media-drop" for="media-input">
       <b>Drop videos or images here, or click to choose files</b>
       <small>MP4, MOV up to 4 GB · JPG, PNG up to 30 MB · multiple files OK</small>
+      <small class="ml-scope" id="media-scope"></small>
       <input id="media-input" type="file" accept="video/mp4,video/quicktime,image/jpeg,image/png" multiple>
     </label>
     <div class="ml-auto">

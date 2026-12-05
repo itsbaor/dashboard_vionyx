@@ -108,18 +108,45 @@ assert.equal(entities.get('100002').name, input.name);
 assert.equal((await call('/api/meta/create', { cookies: ua, data: input })).status, 201);
 const listed = await (await call('/api/meta/campaigns?account=' + account, { cookies: ua })).json();
 assert.equal(listed.rows[0].created_by, 'Đức Anh');
-const toggled = await call('/api/meta/update', { cookies: member, data: { account, type: 'campaign', id: '100002', action: 'status', status: 'ACTIVE', confirm: true, requestId: crypto.randomUUID() } });
+assert.equal(listed.rows[0].created_by_user, 'ducanh');
+// A campaign made from the dashboard belongs to its creator: others (members included) only look at it.
+const turnOn = () => ({ account, type: 'campaign', id: '100002', action: 'status', status: 'ACTIVE', confirm: true, requestId: crypto.randomUUID() });
+const blocked = await call('/api/meta/update', { cookies: member, data: turnOn() });
+assert.equal(blocked.status, 403);
+assert.match((await blocked.json()).error, /Only Đức Anh, who created this campaign, or an admin/);
+assert.equal(entities.get('100002').status, 'PAUSED');
+const toggled = await call('/api/meta/update', { cookies: admin, data: turnOn() });
 assert.equal(toggled.status, 200);
 
 const activity = await (await call('/api/meta-activity', { cookies: admin })).json();
 assert.deepEqual(activity.rows.map(row => [row.username, row.action, row.campaign_id]), [
-  [env.DASHBOARD_MEMBER_EMAIL, 'turn_on', '100002'],
+  [env.DASHBOARD_ADMIN_EMAIL, 'turn_on', '100002'],
   ['ducanh', 'create', '100002']
 ]);
 assert.equal(activity.rows[1].name, 'Đức Anh');
 assert.equal(activity.rows[1].detail.name, input.name);
 const filtered = await (await call('/api/meta-activity?username=ducanh', { cookies: admin })).json();
 assert.deepEqual(filtered.rows.map(row => row.action), ['create']);
+const own = await call('/api/meta/update', { cookies: ua, data: { ...turnOn(), status: 'PAUSED' } });
+assert.equal(own.status, 200);
+assert.equal(entities.get('100002').status, 'PAUSED');
+
+// Pages: an admin gives a Page to one UA; nobody else (but admins) can advertise with it. Unassigned Pages stay open.
+const lan = await (await call('/api/users', { cookies: admin, data: { action: 'create', username: 'lan', name: 'Lan' } })).json();
+const lanCookie = cookie(await login('lan', lan.password));
+assert.equal((await call('/api/page-owners', { cookies: ua, data: { pageId: '300001', username: 'ducanh' } })).status, 403);
+assert.equal((await call('/api/page-owners', { cookies: admin, data: { pageId: '300001', pageName: 'Fixture Page', username: 'nobody' } })).status, 404);
+assert.equal((await call('/api/page-owners', { cookies: admin, data: { pageId: '300001', pageName: 'Fixture Page', username: 'lan' } })).status, 200);
+assert.deepEqual((await (await call('/api/page-owners', { cookies: ua })).json()).rows, [{ page_id: '300001', page_name: 'Fixture Page', username: 'lan', name: 'Lan' }]);
+const tagged = await (await call('/api/meta/pages?account=' + account, { cookies: ua })).json();
+assert.deepEqual(tagged.rows.map(row => [row.id, row.owner, row.owner_name]), [['300001', 'lan', 'Lan']]);
+const taken = await call('/api/meta/create', { cookies: ua, data: { ...input, requestId: crypto.randomUUID() } });
+assert.equal(taken.status, 403);
+assert.match((await taken.json()).error, /Page Fixture Page is assigned to Lan/);
+assert.equal((await call('/api/meta/create', { cookies: lanCookie, data: { ...input, requestId: crypto.randomUUID() } })).status, 201);
+assert.equal((await call('/api/meta/create', { cookies: admin, data: { ...input, requestId: crypto.randomUUID() } })).status, 201);
+assert.equal((await call('/api/page-owners', { cookies: admin, data: { pageId: '300001', username: '' } })).status, 200);
+assert.equal((await call('/api/meta/create', { cookies: ua, data: { ...input, requestId: crypto.randomUUID() } })).status, 201);
 
 const reset = await call('/api/users', { cookies: admin, data: { action: 'reset', username: 'ducanh' } });
 const fresh = (await reset.json()).password;
@@ -134,11 +161,26 @@ assert.equal((await login('ducanh', fresh)).status, 401);
 assert.equal((await call('/api/users', { cookies: admin, data: { action: 'active', username: 'ducanh', active: true } })).status, 200);
 assert.deepEqual(await me(ua), { email: 'ducanh', role: 'ua', name: 'Đức Anh' });
 const list = await (await call('/api/users', { cookies: admin })).json();
-assert.deepEqual(list.users.map(user => [user.username, user.name, user.active]), [['ducanh', 'Đức Anh', 1]]);
+assert.deepEqual(list.users.map(user => [user.username, user.name, user.active]), [['lan', 'Lan', 1], ['ducanh', 'Đức Anh', 1]]);
+
+// A UA changes their own password; the admin can still reset it.
+const change = data => call('/api/account/password', { cookies: ua, data });
+assert.equal((await call('/api/account/password', { cookies: ua, source: 'https://other.example.test', data: { current: fresh, password: 'new-password-1' } })).status, 403);
+assert.equal((await change({ current: 'wrong', password: 'new-password-1' })).status, 403);
+assert.equal((await change({ current: fresh, password: 'short' })).status, 400);
+assert.equal((await change({ current: fresh, password: fresh })).status, 400);
+assert.equal((await change({ current: fresh, password: 'new-password-1' })).status, 200);
+assert.equal((await login('ducanh', fresh)).status, 401);
+assert.equal((await login('ducanh', 'new-password-1')).status, 200);
+assert.equal((await call('/api/account/password', { cookies: admin, data: { current: 'x', password: 'new-password-1' } })).status, 409);
+assert.equal((await call('/api/account/password', { cookies: member, data: { current: 'x', password: 'new-password-1' } })).status, 409);
+const again = (await (await call('/api/users', { cookies: admin, data: { action: 'reset', username: 'ducanh' } })).json()).password;
+assert.equal((await login('ducanh', 'new-password-1')).status, 401);
+assert.equal((await login('ducanh', again)).status, 200);
 assert.equal(JSON.stringify(list).includes('password'), false);
 
 const noDb = { ...env, DB: undefined };
-assert.equal((await login('ducanh', fresh, noDb)).status, 401);
+assert.equal((await login('ducanh', again, noDb)).status, 401);
 assert.equal((await call('/api/users', { cookies: admin, environment: noDb })).status, 409);
 assert.equal((await login(env.DASHBOARD_MEMBER_EMAIL, env.DASHBOARD_MEMBER_PASSWORD, noDb)).status, 200);
 
@@ -146,4 +188,6 @@ const html = await (await call('/', { cookies: admin })).text();
 assert.match(html, /data-view="users"/);
 assert.match(html, /id="users-create"/);
 assert.match(html, /const usersPanel = /);
-console.log('UA accounts: create, login, lock, reset, admin-only access and Meta activity log passed.');
+assert.match(html, /id="passwordDialog"/);
+assert.match(html, /id="users-pages-rows"/);
+console.log('UA accounts: create, login, lock, reset, own password, Page assignment, campaign owner lock and Meta activity log passed.');

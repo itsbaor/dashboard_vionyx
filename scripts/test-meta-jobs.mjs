@@ -138,6 +138,23 @@ result = await call('/api/meta-jobs/submit', member, { campaigns: [campaign, { k
 assert.equal(result.status, 400);
 assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM meta_job').get().n, 0);
 
+// Another user's private library file and a Page assigned to someone else are refused before anything is queued.
+const lanAccount = (await call('/api/users', admin, { action: 'create', username: 'lan', name: 'Lan' })).data;
+const lan = await login('lan', lanAccount.password);
+const PRIVATE_LIB = '11111111-2222-4333-8444-666666666666';
+sqlite.prepare(`INSERT INTO media_library (id, kind, name, type, size, status, uploaded_by, created_at, private) VALUES (?, 'video', 'Secret.mp4', 'video/mp4', 10, 'ready', 'member@example.test', ?, 1)`).run(PRIVATE_LIB, Date.now());
+const privateJob = { key: 'p', account, adsets: [{ input: { ...base }, media: [{ lib: PRIVATE_LIB, name: 'Secret.mp4' }] }] };
+result = await call('/api/meta-jobs/submit', lan, { dryRun: true, campaigns: [privateJob] });
+assert.match(result.data.results[0].issues[0], /member@example.test's private file/);
+assert.equal((await call('/api/meta-jobs/submit', member, { dryRun: true, campaigns: [privateJob] })).data.ok, true);
+assert.equal((await call('/api/page-owners', admin, { pageId: '400001', pageName: 'Win Page', username: 'lan' })).status, 200);
+result = await call('/api/meta-jobs/submit', member, { dryRun: true, campaigns: [campaign] });
+assert.match(result.data.results[0].issues[0], /Page Win Page is assigned to Lan/);
+assert.equal((await call('/api/meta-jobs/submit', lan, { dryRun: true, campaigns: [campaign] })).data.ok, true);
+assert.equal((await call('/api/meta-jobs/submit', admin, { dryRun: true, campaigns: [campaign] })).data.ok, true);
+assert.equal((await call('/api/page-owners', admin, { pageId: '400001', username: '' })).status, 200);
+sqlite.prepare('DELETE FROM media_library WHERE id = ?').run(PRIVATE_LIB);
+
 result = await call('/api/meta-jobs/submit', member, { campaigns: [campaign] });
 assert.equal(result.status, 201);
 const jobId = result.data.jobs[0].id;

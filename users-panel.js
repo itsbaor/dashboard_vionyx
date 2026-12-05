@@ -3,6 +3,7 @@ const usersPanel = (() => {
   const actionNames = { create: 'Create campaign', edit: 'Edit', turn_on: 'Turn on', turn_off: 'Turn off' };
   const typeNames = { campaign: 'Campaign', adset: 'Ad set', ad: 'Ad' };
   let users = [];
+  let pages = [];
   let busy = false;
   const time = value => value ? new Date(Number(value)).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : '—';
   function message(text, error = false, id = 'feedback') {
@@ -108,6 +109,61 @@ const usersPanel = (() => {
   async function loadUsers() {
     users = (await request('/api/users')).users || [];
     renderUsers();
+    renderPages();
+  }
+  // Pages: an admin gives a Page to one UA, who is then the only one (besides admins) who can advertise with
+  // it. Pages nobody was given stay open to everyone.
+  function renderPages() {
+    const body = get('pages-rows');
+    if (!body) return;
+    body.replaceChildren();
+    const query = get('pages-search').value.trim().toLowerCase();
+    const onlyAssigned = get('pages-assigned').checked;
+    const rows = pages.filter(page => (!onlyAssigned || page.username) && (!query || page.name.toLowerCase().includes(query) || page.id.includes(query)));
+    for (const page of rows.slice(0, 300)) {
+      const row = body.insertRow();
+      row.setAttribute('role', 'row');
+      cell(row, page.name || 'Page ' + page.id);
+      cell(row, page.id);
+      const pick = document.createElement('select');
+      pick.className = 'users-page-owner';
+      pick.setAttribute('aria-label', 'Assign ' + (page.name || page.id));
+      pick.append(new Option('Anyone (not assigned)', ''), ...users.map(user => new Option(user.name + ' (' + user.username + ')', user.username)));
+      if (page.username && !users.some(user => user.username === page.username)) pick.add(new Option(page.username, page.username));
+      pick.value = page.username || '';
+      pick.disabled = busy;
+      pick.onchange = () => run(async () => {
+        try {
+          await request('/api/page-owners', { pageId: page.id, pageName: page.name, username: pick.value });
+        } catch (error) {
+          pick.value = page.username || '';
+          return message(error.message, true, 'pages-feedback');
+        }
+        page.username = pick.value;
+        message(pick.value ? `${page.name || page.id} now belongs to ${pick.value}.` : `${page.name || page.id} is open to everyone again.`, false, 'pages-feedback');
+      });
+      cell(row, pick);
+    }
+    if (!rows.length) emptyRow(body, 3, pages.length ? 'No Page matches.' : 'No Pages loaded.');
+    else if (rows.length > 300) emptyRow(body, 3, `Showing 300 of ${rows.length}. Search to narrow the list.`);
+  }
+  async function loadPages() {
+    message('Loading Pages…', false, 'pages-feedback');
+    try {
+      const [owners, list] = await Promise.all([
+        request('/api/page-owners'),
+        request('/api/meta/pages?all=1').catch(error => ({ rows: [], error: error.message }))
+      ]);
+      const byId = new Map();
+      for (const page of list.rows || []) byId.set(String(page.id), { id: String(page.id), name: page.name || '', username: '' });
+      for (const owner of owners.rows || []) byId.set(owner.page_id, { id: owner.page_id, name: byId.get(owner.page_id)?.name || owner.page_name || '', username: owner.username });
+      pages = [...byId.values()].sort((a, b) => Boolean(b.username) - Boolean(a.username) || a.name.localeCompare(b.name, 'vi'));
+      const assigned = pages.filter(page => page.username).length;
+      message(list.error ? "Couldn't load Pages from Meta: " + list.error : `${pages.length} Pages · ${assigned} assigned`, Boolean(list.error), 'pages-feedback');
+    } catch (error) {
+      message(error.message, true, 'pages-feedback');
+    }
+    renderPages();
   }
   function detailText(row) {
     const detail = row.detail || {};
@@ -162,10 +218,14 @@ const usersPanel = (() => {
   get('activity-filter').onchange = loadActivity;
   searchSelect(get('activity-filter'));
   get('activity-refresh').onclick = loadActivity;
+  get('pages-search').oninput = renderPages;
+  get('pages-assigned').onchange = renderPages;
+  get('pages-refresh').onclick = loadPages;
   return {
     open: () => run(async () => {
       message('');
       await loadUsers();
+      loadPages();
       await loadActivity();
     }),
     clear: () => {
@@ -173,6 +233,8 @@ const usersPanel = (() => {
       users = [];
       get('rows').replaceChildren();
       get('activity-rows').replaceChildren();
+      pages = [];
+      get('pages-rows').replaceChildren();
       message('');
     }
   };

@@ -300,6 +300,30 @@ assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM media_library WHERE id = 
 assert.equal(objects.has('thumbs/' + orphan), false);
 assert.equal(objects.has('thumbs/' + id), true);
 
+// Uploaded under "Mine": only the uploader and admins see or use it, until the uploader shares it.
+const lanAccount = await (await call('/api/users', { cookies: admin, data: { action: 'create', username: 'lan', name: 'Lan' } })).json();
+const lan = cookie(await login('lan', lanAccount.password));
+const secret = Buffer.from('private-png');
+const secretStart = await (await call('/api/media/upload/start', { cookies: member, data: { name: 'secret.png', type: 'image/png', size: secret.length, private: true } })).json();
+const secretPart = await (await call(`/api/media/upload/part?id=${secretStart.id}&part=1`, { method: 'PUT', cookies: member, body: secret, headers: { 'content-length': String(secret.length) } })).json();
+assert.equal((await call('/api/media/upload/complete', { cookies: member, data: { id: secretStart.id, parts: [secretPart] } })).status, 200);
+const names = async cookies => (await (await call('/api/media/list?kind=all', { cookies })).json()).rows.map(row => row.name + (row.private ? ' (mine)' : ''));
+assert.ok((await names(member)).includes('secret.png (mine)'));
+assert.ok((await names(admin)).includes('secret.png (mine)'));
+assert.equal((await names(lan)).includes('secret.png (mine)'), false);
+assert.ok((await names(lan)).includes('Hook final.mp4'));
+for (const path of ['/api/media/item?id=', '/api/media/file/', '/api/media/thumb/']) assert.equal((await call(path + secretStart.id, { cookies: lan })).status, 404);
+assert.equal((await call('/api/meta/push', { cookies: lan, data: { account, mediaId: secretStart.id } })).status, 404);
+assert.equal((await call('/api/media/visibility', { cookies: lan, data: { id: secretStart.id, private: false } })).status, 403);
+assert.equal((await call('/api/media/visibility', { cookies: member, data: { id: secretStart.id, private: 'no' } })).status, 400);
+assert.deepEqual(await (await call('/api/media/visibility', { cookies: member, data: { id: secretStart.id, private: false } })).json(), { ok: true, private: false });
+assert.ok((await names(lan)).includes('secret.png'));
+assert.equal((await call('/api/media/item?id=' + secretStart.id, { cookies: lan })).status, 200);
+assert.equal((await call('/api/media/visibility', { cookies: admin, data: { id: secretStart.id, private: true } })).status, 200);
+assert.equal((await names(lan)).includes('secret.png'), false);
+assert.equal((await call('/api/media/delete', { cookies: lan, data: { id: secretStart.id } })).status, 403);
+assert.equal((await call('/api/media/delete', { cookies: member, data: { id: secretStart.id } })).status, 200);
+
 // Only the uploader or an admin can delete; deleting removes the file, thumbnail and account links.
 const otherUa = { ...env };
 assert.equal((await call('/api/media/delete', { cookies: admin, data: { id: imageStart.id } })).status, 200);
@@ -308,4 +332,4 @@ assert.equal(objects.has('thumbs/' + id), false);
 assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM media_meta').get().n, 0);
 assert.equal((await call('/api/media/list?kind=video', { cookies: member, })).status, 200);
 assert.equal((await worker.fetch(new Request(origin + '/api/media/list?kind=video', { headers: { cookie: member } }), { ...otherUa, MEDIA: undefined })).status, 503);
-console.log('Media library: chunked R2 upload, thumbnails, list, chunked Meta push, image push, library page (all kinds, detail, ranged preview, download, rename), transit expiry (copy from Meta, sweep), delete passed.');
+console.log('Media library: chunked R2 upload, thumbnails, list, chunked Meta push, image push, library page (all kinds, detail, ranged preview, download, rename), private "Mine" files, transit expiry (copy from Meta, sweep), delete passed.');

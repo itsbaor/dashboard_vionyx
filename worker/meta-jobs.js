@@ -121,6 +121,12 @@ function jobMediaInput(input, ids, media = []) {
 // app can be advertised from it, and the Page can be used. Answers are shared within one submit.
 // Problems that block a campaign. A rate limit (429) is not one: the job is queued and the server waits for
 // Meta, so those are returned apart in issues.busy.
+// Private library files and Pages assigned to another user are refused before anything is queued.
+async function jobAccess(env, user, spec) {
+  await mediaPrivateGuard(env, user, spec.adsets.flatMap(set => set.media.map(item => item.lib).filter(Boolean)));
+  await metaPageGuard(env, user, spec.adsets.filter(set => set.input.media !== 'existing').map(set => set.input.pageId));
+}
+
 async function jobReadiness(token, spec, memo) {
   const issues = [], busy = [];
   issues.busy = busy;
@@ -501,7 +507,7 @@ async function metaJobsRoute(request, env, user) {
       const results = await metaPool(campaigns, 4, async (campaign, index) => {
         const key = String(campaign?.key || index);
         let spec;
-        try { spec = jobSpec(campaign); } catch (error) { return { key, ok: false, issues: [error.message] }; }
+        try { spec = jobSpec(campaign); await jobAccess(env, user, spec); } catch (error) { return { key, ok: false, issues: [error.message] }; }
         const issues = await jobReadiness(await metaTokenFor(env, team, spec.account), spec, memo);
         return { key, ok: !issues.length, issues: [...issues], busy: issues.busy, spec };
       });

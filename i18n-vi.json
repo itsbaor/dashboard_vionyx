@@ -2518,5 +2518,193 @@
 {
 "en": "Back",
 "vi": "Quay lại"
+},
+{
+"en": "Change password",
+"vi": "Đổi mật khẩu"
+},
+{
+"en": "Choose a new password for your dashboard account. Other devices stay signed in.",
+"vi": "Chọn mật khẩu mới cho tài khoản dashboard. Các máy khác vẫn giữ đăng nhập."
+},
+{
+"en": "Current password",
+"vi": "Mật khẩu hiện tại"
+},
+{
+"en": "New password",
+"vi": "Mật khẩu mới"
+},
+{
+"en": "Repeat the new password",
+"vi": "Nhập lại mật khẩu mới"
+},
+{
+"en": "Save password",
+"vi": "Lưu mật khẩu"
+},
+{
+"en": "Saving…",
+"vi": "Đang lưu…"
+},
+{
+"en": "The two new passwords do not match.",
+"vi": "Hai mật khẩu mới không khớp."
+},
+{
+"en": "Password changed. Use the new one next time you sign in.",
+"vi": "Đã đổi mật khẩu. Lần sau đăng nhập bằng mật khẩu mới."
+},
+{
+"en": "The current password is incorrect.",
+"vi": "Mật khẩu hiện tại không đúng."
+},
+{
+"en": "The new password is the same as the current one.",
+"vi": "Mật khẩu mới trùng mật khẩu hiện tại."
+},
+{
+"en": "The new password needs 8 to 128 characters.",
+"vi": "Mật khẩu mới cần 8–128 ký tự."
+},
+{
+"en": "This account's password is set in the server settings. Ask the owner to change it.",
+"vi": "Mật khẩu tài khoản này đặt trong cấu hình server. Nhờ chủ hệ thống đổi."
+},
+{
+"en": "Uploading to Mine: only you and admins will see these files.",
+"vi": "Đang up vào Của tôi: chỉ bạn và admin thấy các file này."
+},
+{
+"en": "Uploading to the whole team library. Choose Mine below to keep files private.",
+"vi": "Đang up vào thư viện cả team. Chọn \"Của tôi\" bên dưới để giữ file riêng."
+},
+{
+"en": "Who sees it",
+"vi": "Ai thấy"
+},
+{
+"en": "Only the uploader and admins",
+"vi": "Chỉ người up và admin"
+},
+{
+"en": "Share with the whole team",
+"vi": "Chia sẻ cho cả team"
+},
+{
+"en": "Make it mine only",
+"vi": "Chuyển thành của riêng tôi"
+},
+{
+"en": "Only you and admins see this file now.",
+"vi": "Giờ chỉ bạn và admin thấy file này."
+},
+{
+"en": "The whole team sees this file now.",
+"vi": "Giờ cả team thấy file này."
+},
+{
+"en": "In Mine",
+"vi": "Trong Của tôi"
+},
+{
+"en": "Facebook Pages",
+"vi": "Page Facebook"
+},
+{
+"en": "Search Page name or ID…",
+"vi": "Tìm tên hoặc ID Page…"
+},
+{
+"en": "Assigned only",
+"vi": "Chỉ Page đã gán"
+},
+{
+"en": "Give a Page to one UA: only they (and admins) can create ads with it, so nobody runs ads on a teammate's Page by mistake. Pages left on \"Anyone\" stay open to everyone.",
+"vi": "Gán Page cho một UA: chỉ người đó (và admin) được lên ads bằng Page này, tránh chạy nhầm Page của nhau. Page để \"Ai cũng dùng\" thì mọi người vẫn dùng được."
+},
+{
+"en": "Page",
+"vi": "Page"
+},
+{
+"en": "Page ID",
+"vi": "ID Page"
+},
+{
+"en": "Assigned to",
+"vi": "Gán cho"
+},
+{
+"en": "Anyone (not assigned)",
+"vi": "Ai cũng dùng (chưa gán)"
+},
+{
+"en": "No Page matches.",
+"vi": "Không có Page nào khớp."
+},
+{
+"en": "No Pages loaded.",
+"vi": "Chưa tải được Page nào."
+},
+{
+"en": "Loading Pages…",
+"vi": "Đang tải Page…"
+},
+{
+"re": "^Drop (videos|images) here or click to upload to Mine \\(only you and admins see them\\) · (.*)$",
+"vi": "Thả $1 vào đây hoặc bấm để up vào Của tôi (chỉ bạn và admin thấy) · $2"
+},
+{
+"re": "^You have no (videos|images) in Mine yet\\. Upload some above\\.$",
+"vi": "Của tôi chưa có $1 nào. Up thêm ở trên."
+},
+{
+"re": "^(.+) · of (.+)$",
+"vi": "$1 · của $2"
+},
+{
+"re": "^(.+) · yours$",
+"vi": "$1 · của bạn"
+},
+{
+"re": "^(\\d+) Pages · (\\d+) assigned$",
+"vi": "$1 Page · $2 đã gán"
+},
+{
+"re": "^(.+) now belongs to (.+)\\.$",
+"vi": "$1 giờ thuộc về $2."
+},
+{
+"re": "^(.+) is open to everyone again\\.$",
+"vi": "$1 lại mở cho mọi người."
+},
+{
+"re": "^Showing 300 of (\\d+)\\. Search to narrow the list\\.$",
+"vi": "Đang hiện 300 / $1. Tìm để lọc bớt."
+},
+{
+"re": "^(?:Ad set \\d+: )?Page (.+) is assigned to (.+)\\. Pick another Page(?:, or ask an admin)?\\.$",
+"vi": "Page $1 đã gán cho $2. Chọn Page khác hoặc nhờ admin."
+},
+{
+"re": "^“(.+)” is (.+)'s private file\\. Pick a file from your own or the team library\\.$",
+"vi": "“$1” là file riêng của $2. Chọn file của bạn hoặc thư viện team."
+},
+{
+"re": "^Only (.+), who created this campaign, or an admin can change it\\.$",
+"vi": "Chỉ $1 (người tạo camp này) hoặc admin mới sửa được."
+},
+{
+"re": "^Created by (.+): only they or an admin can change it$",
+"vi": "Tạo bởi $1: chỉ người đó hoặc admin sửa được"
+},
+{
+"re": "^Locked · (.+)$",
+"vi": "Đã khoá · $1"
+},
+{
+"re": "^(.+) · Mine only$",
+"vi": "$1 · Chỉ của tôi"
 }
 ]

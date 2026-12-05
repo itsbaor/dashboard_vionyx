@@ -15,7 +15,8 @@ const metaPanel = (() => {
   let library = { video: [], image: [] }, libraryError = '', libraryAccount = '';
   // The campaign builder's tree (see "campaign builder" below) and the node the form is editing.
   let build = { campaigns: [] }, sel = null;
-  let mediaSource = localStorage.getItem('vionyx_media_source') === 'account' ? 'account' : 'library';
+  // Library tabs: "library" is the team's shared files, "mine" the files this user uploaded (private ones included).
+  let mediaSource = ['account', 'mine'].includes(localStorage.getItem('vionyx_media_source')) ? localStorage.getItem('vionyx_media_source') : 'library';
   const MEDIA_LIMIT = 50;
   const current = () => accounts.find(row => row.id === get('account').value);
   const rootScope = () => trail.at(-1);
@@ -301,6 +302,26 @@ const metaPanel = (() => {
     field('appId').value = app.id;
     field('storeUrl').value = app.storeUrl;
   }
+  // Pages an admin assigned to someone else are shown but can't be picked (admins may pick any Page).
+  const pageOwners = new Map();
+  function markPageOwners(items) {
+    const user = typeof sessionUser !== 'undefined' ? sessionUser : null;
+    for (const item of items) if (item.owner) pageOwners.set(String(item.id), item);
+    for (const option of field('pageId').options) {
+      const owner = pageOwners.get(option.value);
+      if (!owner) continue;
+      const others = owner.owner !== user?.email;
+      option.textContent = `${owner.name || option.value} · ${others ? 'of ' + owner.owner_name : 'yours'}`;
+      if (others && user?.role !== 'admin') {
+        option.disabled = true;
+        if (option.selected) field('pageId').value = '';
+      }
+    }
+  }
+  const pageBlocked = id => {
+    const owner = pageOwners.get(String(id || '')), user = typeof sessionUser !== 'undefined' ? sessionUser : null;
+    return owner && user?.role !== 'admin' && owner.owner !== user?.email ? owner : null;
+  };
   async function loadAssets(refresh = false) {
     const generation = ++assetGeneration;
     const account = current()?.id;
@@ -320,6 +341,7 @@ const metaPanel = (() => {
       }
       optionList(field(key), items, id, name,
         result.status === 'fulfilled' && !items.length && key !== 'thumbnailHash' ? 'No assets returned' : placeholder);
+      if (key === 'pageId') markPageOwners(items);
     });
     renderMedia();
     pollVideos(true);
@@ -370,8 +392,12 @@ const metaPanel = (() => {
     })));
     get('prev').hidden = cursors.length < 2;
     get('next').hidden = !next;
+    // A campaign created from this dashboard can be changed only by its creator or an admin (checked on the server too).
+    const user = typeof sessionUser !== 'undefined' ? sessionUser : null;
+    const lockOf = meta => meta?.created_by_user && user && user.role !== 'admin' && meta.created_by_user !== user.email ? (meta.created_by || meta.created_by_user) : '';
     for (const item of rows) {
       if (search && !`${item.name} ${item.id}`.toLowerCase().includes(search)) continue;
+      const lock = type === 'campaign' ? lockOf(item) : trail[0]?.lock || '';
       if (status && (status === 'OTHER' ? ['PAUSED', 'ACTIVE'].includes(item.status) : item.status !== status)) continue;
       const row = content.insertRow();
       row.setAttribute('role', 'row');
@@ -399,13 +425,17 @@ const metaPanel = (() => {
       actions.setAttribute('role', 'cell');
       const buttons = document.createElement('div'); buttons.className = 'meta-buttons'; actions.append(buttons);
       if (type !== 'ad') buttons.append(button(type === 'campaign' ? 'Ad sets' : 'Ads', () => {
-        trail.push({ id: item.id, name: item.name, type });
+        trail.push({ id: item.id, name: item.name, type, lock });
         navigation();
       }));
-      buttons.append(button('Edit', () => beginEdit(type, item)));
+      const changes = [button('Edit', () => beginEdit(type, item))];
       if (['ACTIVE', 'PAUSED'].includes(item.status)) {
         const active = item.status === 'ACTIVE';
-        buttons.append(button(active ? 'Off' : 'On', () => toggle(type, item, active)));
+        changes.push(button(active ? 'Off' : 'On', () => toggle(type, item, active)));
+      }
+      for (const control of changes) {
+        if (lock) { control.disabled = true; control.title = `Created by ${lock}: only they or an admin can change it`; }
+        buttons.append(control);
       }
     }
     if (!content.rows.length) {
@@ -597,6 +627,8 @@ const metaPanel = (() => {
   const clock = seconds => seconds ? Math.floor(seconds / 60) + ':' + String(Math.round(seconds % 60)).padStart(2, '0') : '';
   const megabytes = bytes => bytes >= 1073741824 ? (bytes / 1073741824).toFixed(2) + ' GB' : Math.max(0.1, bytes / 1048576).toFixed(1) + ' MB';
   const libRows = () => library[mediaKind()] || [];
+  const myEmail = () => (typeof sessionUser !== 'undefined' && sessionUser?.email) || '';
+  const tabRows = () => libRows().filter(row => mediaSource === 'mine' ? row.uploaded_by === myEmail() : !row.private);
   const libKey = id => mediaKind() + ':' + id;
   // Library files are picked as they are: the server copies them into the ad account when it creates the campaign.
   const libCount = () => [...libPicked].filter(key => key.startsWith(mediaKind() + ':')).length;
@@ -677,19 +709,19 @@ const metaPanel = (() => {
   }
   function renderMedia() {
     const kind = mediaKind(), query = get('media-search').value.trim().toLowerCase();
-    const fromLibrary = mediaSource === 'library';
+    const fromLibrary = mediaSource !== 'account', mine = mediaSource === 'mine';
     for (const button of get('media-source').querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.source === mediaSource));
     get('media-title').textContent = kind === 'video' ? 'Videos' : 'Images';
     get('media-upload').accept = kind === 'video' ? 'video/mp4,video/quicktime' : 'image/jpeg,image/png';
     get('drop-text').textContent = kind === 'video'
-      ? 'Drop videos here or click to upload to the team library · MP4 or MOV up to 4 GB · stays in the library even if an ad account is banned'
-      : 'Drop images here or click to upload to the team library · JPG or PNG up to 30 MB · stays in the library even if an ad account is banned';
+      ? `Drop videos here or click to upload to ${mine ? 'Mine (only you and admins see them)' : 'the team library'} · MP4 or MOV up to 4 GB · stays in the library even if an ad account is banned`
+      : `Drop images here or click to upload to ${mine ? 'Mine (only you and admins see them)' : 'the team library'} · JPG or PNG up to 30 MB · stays in the library even if an ad account is banned`;
     const matches = (text, id) => !query || text.toLowerCase().includes(query) || String(id).includes(query);
     const grid = get('media-grid');
     let total, shown;
     if (fromLibrary) {
-      total = libRows().length;
-      shown = libRows().filter(row => matches(row.name, row.id)).slice(0, 400).map(row => libraryTile(row, kind));
+      total = tabRows().length;
+      shown = tabRows().filter(row => matches(row.name, row.id)).slice(0, 400).map(row => libraryTile(row, kind));
     } else {
       const options = [...mediaSelect().options].filter(option => option.value);
       total = options.length;
@@ -701,7 +733,8 @@ const metaPanel = (() => {
       empty.className = 'meta-media-empty';
       empty.textContent = !current() ? 'Select an ad account first.'
         : libraryError && fromLibrary ? libraryError
-        : total ? 'Nothing matches this search in ' + (fromLibrary ? 'the team library.' : 'this ad account.')
+        : total ? 'Nothing matches this search in ' + (mine ? 'your files.' : fromLibrary ? 'the team library.' : 'this ad account.')
+        : mine ? `You have no ${kind === 'video' ? 'videos' : 'images'} in Mine yet. Upload some above.`
         : fromLibrary ? `The team library has no ${kind === 'video' ? 'videos' : 'images'} yet. Upload some above.`
         : `No ${kind === 'video' ? 'videos' : 'images'} in this ad account yet.`;
       grid.append(empty);
@@ -709,7 +742,7 @@ const metaPanel = (() => {
       // never looks lost while "This ad account" is open (and the other way round).
       const elsewhere = !current() || !query ? 0 : fromLibrary
         ? [...mediaSelect().options].filter(option => option.value && matches(option.text, option.value)).length
-        : libRows().filter(row => matches(row.name, row.id)).length;
+        : tabRows().filter(row => matches(row.name, row.id)).length;
       if (elsewhere) {
         const jump = document.createElement('button');
         jump.type = 'button';
@@ -781,6 +814,7 @@ const metaPanel = (() => {
   // Upload itself lives in VionyxLibrary (media-panel.js), shared with the Media library page.
   function uploadLibrary(file, row) {
     return VionyxLibrary.upload(file, {
+      hidden: mediaSource === 'mine',
       progress: (sent, size, left) => {
         row.bar.value = Math.floor(sent * 100 / size);
         row.state.textContent = `${megabytes(sent)} of ${megabytes(size)}` + (left ? ` · ${clock(left)} left` : '');
@@ -793,7 +827,7 @@ const metaPanel = (() => {
     const kind = mediaKind();
     const types = kind === 'video' ? ['video/mp4', 'video/quicktime'] : ['image/jpeg', 'image/png'];
     const max = kind === 'video' ? 4 * 1073741824 : 30 * 1048576;
-    mediaSource = 'library';
+    if (mediaSource === 'account') mediaSource = 'library';
     localStorage.setItem('vionyx_media_source', mediaSource);
     renderMedia();
     const jobs = files.map(file => ({ file, row: queueRow(file) }));
@@ -805,7 +839,7 @@ const metaPanel = (() => {
         row.state.textContent = 'Preparing…';
         const item = await uploadLibrary(file, row);
         row.bar.value = 100;
-        row.state.textContent = 'In the team library';
+        row.state.textContent = item.private ? 'In Mine' : 'In the team library';
         library[kind] = [item, ...library[kind].filter(entry => entry.id !== item.id)];
         if (mediaKind() === kind && chosenTotal() < MEDIA_LIMIT) toggleLibrary(item);
         else renderMedia();
@@ -856,8 +890,8 @@ const metaPanel = (() => {
   get('media-all').onclick = () => {
     const query = get('media-search').value.trim().toLowerCase();
     const matches = (text, id) => !query || text.toLowerCase().includes(query) || String(id).includes(query);
-    if (mediaSource === 'library') {
-      for (const row of libRows()) {
+    if (mediaSource !== 'account') {
+      for (const row of tabRows()) {
         if (chosenTotal() >= MEDIA_LIMIT) break;
         if (!libPicked.has(libKey(row.id)) && matches(row.name, row.id)) toggleLibrary(row);
       }
@@ -1040,7 +1074,10 @@ const metaPanel = (() => {
       else if (item.account === current()?.id) selectMeta(kind, item.metaId, item.name, item.thumb);
     }
     if (s?.media.length && s.media.every(item => !item.lib)) mediaSource = 'account';
-    else if (s?.media.some(item => item.lib)) mediaSource = 'library';
+    else if (s?.media.some(item => item.lib)) {
+      const privateLib = s.media.some(item => item.lib && libRows().find(row => row.id === item.lib)?.private);
+      mediaSource = privateLib || mediaSource === 'mine' ? 'mine' : 'library';
+    }
     renderMedia();
     if (kind === 'video') pollVideos(true);
   }
@@ -1595,6 +1632,7 @@ const metaPanel = (() => {
       if (!s.media.length) out.push(label + `Choose at least one ${m.media === 'image' ? 'image' : 'video'}.`);
       if (s.media.length > MEDIA_LIMIT) out.push(label + `Up to ${MEDIA_LIMIT} files per ad set.`);
       if (!m.pageId) out.push(label + 'Choose a Facebook Page.');
+      else if (pageBlocked(m.pageId)) out.push(label + `Page ${pageBlocked(m.pageId).name || m.pageId} is assigned to ${pageBlocked(m.pageId).owner_name}. Pick another Page.`);
       if (!String(m.message || '').trim()) out.push(label + 'Write the primary text.');
     });
     return out;

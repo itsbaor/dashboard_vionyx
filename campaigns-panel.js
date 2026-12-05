@@ -44,10 +44,10 @@ function searchSelect(select, { full = false } = {}) {
   const draw = () => {
     const items = shown();
     active = Math.min(active, Math.max(0, items.length - 1));
-    list.innerHTML = items.length ? items.map((o, i) => `<button type="button" role="option" data-v="${esc(o.value)}" title="${esc(o.text)}" aria-selected="${o.value === select.value}" class="${i === active ? 'ss-active' : ''}">${esc(o.text)}</button>`).join('') : '<div class="ss-empty">Nothing found</div>';
+    list.innerHTML = items.length ? items.map((o, i) => `<button type="button" role="option" data-v="${esc(o.value)}" title="${esc(o.text)}" aria-selected="${o.value === select.value}" class="${i === active ? 'ss-active' : ''}"${o.disabled ? ' disabled' : ''}>${esc(o.text)}</button>`).join('') : '<div class="ss-empty">Nothing found</div>';
   };
   const close = () => { menu.hidden = true; trigger.setAttribute('aria-expanded', 'false'); };
-  const pick = value => { close(); if (select.value !== value) { select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })); } label(); trigger.focus(); };
+  const pick = value => { if ([...select.options].find(o => o.value === value)?.disabled) return; close(); if (select.value !== value) { select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })); } label(); trigger.focus(); };
   trigger.onclick = () => { if (!menu.hidden) return close(); menu.hidden = false; trigger.setAttribute('aria-expanded', 'true'); input.value = ''; active = Math.max(0, [...select.options].findIndex(o => o.value === select.value)); draw(); input.focus(); list.querySelector('.ss-active')?.scrollIntoView({ block: 'nearest' }); };
   input.oninput = () => { active = 0; draw(); };
   input.onkeydown = event => {
@@ -221,9 +221,18 @@ const campaignsPanel = (() => {
   }
 
   // --- render ---------------------------------------------------------------------------------------------
-  function budgetCell(owner, item, type, currency) {
+  // A campaign created from this dashboard can be changed only by its creator or an admin (the server checks it
+  // too). Returns the creator's name when the signed-in user may only look.
+  function lockedBy(meta) {
+    const user = typeof sessionUser !== 'undefined' ? sessionUser : null;
+    if (!meta?.created_by_user || !user || user.role === 'admin' || meta.created_by_user === user.email) return '';
+    return meta.created_by || meta.created_by_user;
+  }
+  const lockTitle = who => `Created by ${who}: only they or an admin can change it`;
+  function budgetCell(owner, item, type, currency, lock = '') {
     const amount = Number(item.daily_budget) || Number(item.lifetime_budget);
     if (!amount) return '';
+    if (lock) return `<span class="cmp-muted" title="${esc(lockTitle(lock))}">${esc(budgetText(amount, currency))}${Number(item.daily_budget) ? '' : ' total'}</span>`;
     const key = type + ':' + item.id;
     if (editing === key) return `<span class="cmp-budget-edit" data-key="${esc(key)}"><input value="${esc(major(amount, currency))}" aria-label="New budget in ${esc(currency)}" data-budget-input><small class="cmp-cur">${esc(currency)}</small><button type="button" data-budget-save title="Save" aria-label="Save">${vxIcon('check')}</button><button type="button" data-budget-cancel title="Cancel" aria-label="Cancel">${vxIcon('x')}</button></span>`;
     return `<button type="button" class="cmp-budget" data-budget="${esc(key)}" data-owner="${esc(owner)}" title="Edit ${Number(item.daily_budget) ? 'daily' : 'lifetime'} budget${String(currency).toUpperCase() === CUR.code ? '' : ' · ' + esc(nativeBudget(amount, currency)) + ' in the ad account'}">${esc(budgetText(amount, currency))}${Number(item.daily_budget) ? '' : ' total'}</button>`;
@@ -231,19 +240,19 @@ const campaignsPanel = (() => {
   function campaignBudget(row) {
     const meta = row.meta;
     if (!meta) return `<span class="cmp-muted">${row.network === 'Meta' ? '' : 'View only'}</span>`;
-    if (Number(meta.daily_budget) || Number(meta.lifetime_budget)) return budgetCell(row.key, meta, 'campaign', meta.currency);
+    if (Number(meta.daily_budget) || Number(meta.lifetime_budget)) return budgetCell(row.key, meta, 'campaign', meta.currency, lockedBy(meta));
     const sets = meta.adsets.filter(set => Number(set.daily_budget) || Number(set.lifetime_budget));
     const live = sets.filter(set => set.status === 'ACTIVE');
-    if (sets.length === 1) return budgetCell(row.key, sets[0], 'adset', meta.currency);
+    if (sets.length === 1) return budgetCell(row.key, sets[0], 'adset', meta.currency, lockedBy(meta));
     if (!sets.length) return '<span class="cmp-muted">—</span>';
     const total = (live.length ? live : sets).reduce((sum, set) => sum + (Number(set.daily_budget) || 0), 0);
     return `<span class="cmp-muted" title="Ad set budgets (ABO): open the row to edit each one">${total ? esc(budgetText(total, meta.currency)) + ' · ' : ''}${sets.length} ad sets</span>`;
   }
-  function switchHtml(type, item, owner) {
+  function switchHtml(type, item, owner, lock = '') {
     if (!['ACTIVE', 'PAUSED'].includes(item.status)) return `<span class="cmp-state">${esc(String(item.effective_status || item.status || '').toLowerCase().replaceAll('_', ' '))}</span>`;
     const on = item.status === 'ACTIVE', key = type + ':' + item.id;
     const delivery = item.effective_status && !['ACTIVE', 'PAUSED'].includes(item.effective_status) ? `<span class="cmp-state">${esc(item.effective_status.toLowerCase().replaceAll('_', ' '))}</span>` : '';
-    return `<button type="button" class="cmp-switch" role="switch" aria-checked="${on}" aria-label="${on ? 'Turn off' : 'Turn on'} ${esc(item.name)}" data-toggle="${esc(key)}" data-owner="${esc(owner)}"${busyIds.has(key) ? ' disabled' : ''}></button>${delivery}`;
+    return `<button type="button" class="cmp-switch" role="switch" aria-checked="${on}" aria-label="${on ? 'Turn off' : 'Turn on'} ${esc(item.name)}" data-toggle="${esc(key)}" data-owner="${esc(owner)}"${busyIds.has(key) || lock ? ' disabled' : ''}${lock ? ` title="${esc(lockTitle(lock))}"` : ''}></button>${delivery}`;
   }
   function adsManager(row) {
     return 'https://adsmanager.facebook.com/adsmanager/manage/campaigns?' + new URLSearchParams({ act: row.meta.account.slice(4), selected_campaign_ids: row.id });
@@ -257,16 +266,16 @@ const campaignsPanel = (() => {
   // Per-install amounts are often a fraction of a cent: show two significant digits instead of $0.00.
   const perInstall = value => { const shown = Number(value || 0) * CUR.rate; return shown && Math.abs(shown) < 0.1 ? new Intl.NumberFormat('en-US', { style: 'currency', currency: CUR.code, currencyDisplay: 'narrowSymbol', maximumSignificantDigits: 2 }).format(shown) : money(value); };
   function rowHtml(row) {
-    const meta = row.meta, canAct = Boolean(meta);
+    const meta = row.meta, lock = lockedBy(meta), canAct = Boolean(meta), canPick = canAct && !lock;
     const hasSets = meta && meta.adsets.length > 0;
     // Two short lines under the name: app and UA, then ad account and campaign ID.
-    const sub = [row.app && row.app + (appName(row.app) ? ' · ' + appName(row.app) : ''), row.owner].filter(Boolean).join(' · ');
+    const sub = [row.app && row.app + (appName(row.app) ? ' · ' + appName(row.app) : ''), row.owner, lock && 'Locked · ' + lock].filter(Boolean).join(' · ');
     const where = [meta ? meta.account_name : '', row.id].filter(Boolean).join(' · ');
     const profitClass = row.profit > 0 ? 'cmp-pos' : row.profit < 0 ? 'cmp-neg' : '';
     let html = `<tr class="cmp-row" data-path="${esc(row.key)}" data-key="${esc(row.key)}">
-<td class="cmp-check">${canAct ? `<input type="checkbox" data-pick="${esc(row.key)}"${picked.has(row.key) ? ' checked' : ''} aria-label="Select ${esc(row.name)}">` : ''}</td>
+<td class="cmp-check">${canPick ? `<input type="checkbox" data-pick="${esc(row.key)}"${picked.has(row.key) ? ' checked' : ''} aria-label="Select ${esc(row.name)}">` : ''}</td>
 <td class="cmp-name"><div class="cmp-name-line">${hasSets ? `<button type="button" class="cmp-expand" data-expand="${esc(row.key)}" aria-expanded="${expanded.has(row.key)}" title="Ad sets" aria-label="Ad sets">${vxIcon('chevron', 'chev')}</button>` : ''}<span class="cmp-name-text">${esc(row.name)}</span>${row.network !== 'Meta' ? `<span class="cmp-net">${esc(row.network)}</span>` : ''}</div>${sub ? `<span class="cmp-meta" title="${esc(sub)}">${esc(sub)}</span>` : ''}${where ? `<span class="cmp-meta cmp-where" title="${esc(where)}">${esc(where)}</span>` : ''}</td>
-<td>${meta ? switchHtml('campaign', meta, row.key) : blocked.has(row.id) ? blockedHtml(blocked.get(row.id)) : `<span class="cmp-muted"${noAccess.has(row.id) ? ' title="The team Meta token cannot reach this ad account. Share it with the system user in Business Manager."' : ''}>${row.network === 'Meta' ? (metaState === 'loading' ? 'Loading…' : noAccess.has(row.id) ? 'No access' : metaError ? '—' : 'Not found') : 'View only'}</span>`}</td>
+<td>${meta ? switchHtml('campaign', meta, row.key, lock) : blocked.has(row.id) ? blockedHtml(blocked.get(row.id)) : `<span class="cmp-muted"${noAccess.has(row.id) ? ' title="The team Meta token cannot reach this ad account. Share it with the system user in Business Manager."' : ''}>${row.network === 'Meta' ? (metaState === 'loading' ? 'Loading…' : noAccess.has(row.id) ? 'No access' : metaError ? '—' : 'Not found') : 'View only'}</span>`}</td>
 <td class="right">${campaignBudget(row)}</td>
 <td class="right">${money(row.spend)}</td><td class="right cmp-roas ${row.spend ? (row.roas >= 1 ? 'cmp-pos' : 'cmp-neg') : ''}">${row.spend ? (row.roas * 100).toFixed(1) + '%' : '—'}</td><td class="right ${profitClass}">${money(row.profit)}</td><td class="right">${row.installs ? perInstall(row.cpi) : '—'}</td>
 <td class="right">${row.installs ? perInstall(row.rpi) : '—'}</td><td class="right">${money(row.revenue)}</td><td class="right">${compact(row.installs)}</td>
@@ -274,7 +283,7 @@ const campaignsPanel = (() => {
     if (hasSets && expanded.has(row.key)) {
       for (const set of meta.adsets) {
         html += `<tr class="cmp-child"><td></td><td class="cmp-name"><span class="cmp-name-text">${esc(set.name)}</span><span class="cmp-meta">Ad set · ${esc(set.id)}</span></td>
-<td>${switchHtml('adset', set, row.key)}</td><td class="right">${budgetCell(row.key, set, 'adset', meta.currency) || '<span class="cmp-muted">CBO</span>'}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
+<td>${switchHtml('adset', set, row.key, lock)}</td><td class="right">${budgetCell(row.key, set, 'adset', meta.currency, lock) || '<span class="cmp-muted">CBO</span>'}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
       }
     }
     return html;
@@ -393,14 +402,7 @@ const campaignsPanel = (() => {
     let amount;
     try { amount = toMinor(value, t.currency); } catch (error) { return say(error.message); }
     if (amount === old) { editing = ''; return render(); }
-    const pct = (amount - old) / old * 100, per = Number(t.item.daily_budget) ? ' / day' : ' lifetime';
-    const ok = await confirmDialog({
-      title: 'Change budget?',
-      rows: [[t.type === 'adset' ? 'Ad set' : 'Campaign', `<b>${esc(t.item.name)}</b>`], ['Ad account', accountText(t.row)],
-        ['Budget', `${esc(budgetText(old, t.currency))} → <b>${esc(budgetText(amount, t.currency) + per)}</b> ${pctBadge(pct)}`], [`Campaign · ${periodName()}`, statsText(t.row)]],
-      warn: Math.abs(pct) >= 50 ? BIG_CHANGE : '', confirmText: 'Change budget', tone: Math.abs(pct) >= 50 ? 'danger' : 'primary'
-    });
-    if (!ok) return;
+    // Typed in place and saved with Enter: no confirmation step (the toast says what changed).
     editing = ''; busyIds.add(key); render();
     try {
       await update(t, { action: 'edit', budget: String(amount) });
@@ -499,7 +501,7 @@ const campaignsPanel = (() => {
     bulkBar();
   });
   el('cmpAll').onchange = event => {
-    for (const row of shown) if (row.meta) event.target.checked ? picked.add(row.key) : picked.delete(row.key);
+    for (const row of shown) if (row.meta && !lockedBy(row.meta)) event.target.checked ? picked.add(row.key) : picked.delete(row.key);
     render();
   };
   el('cmpBulk').addEventListener('click', event => { const b = event.target.closest('[data-bulk]'); if (b && !bulkRunning) bulk(b.dataset.bulk); });
