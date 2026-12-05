@@ -2308,6 +2308,18 @@
 "vi": "$1Tạm dừng vì hạn mức gọi Meta trong giờ của ad account. Tự chạy tiếp sau khoảng $2 phút."
 },
 {
+"re": "^Meta no longer has “(.+)”: copying it into the ad account again\\.$",
+"vi": "Meta đã làm mất “$1”: đang copy lại vào ad account."
+},
+{
+"re": "^Copying (\\d+) lost videos? into the ad account again$",
+"vi": "Đang copy lại $1 video bị Meta làm mất vào ad account"
+},
+{
+"re": "^Meta lost the video “(.+)” \\((\\d+)\\)\\. Remove it from the ad set or upload it again, then retry\\.$",
+"vi": "Meta làm mất video “$1” ($2). Bỏ video khỏi ad set hoặc tải lại, rồi thử lại."
+},
+{
 "re": "^Meta has not finished these videos after 3 hours\\. Check them in Ads Manager, then retry\\.$",
 "vi": "Meta chưa xử lý xong các video này sau 3 giờ. Kiểm tra trong Ads Manager rồi thử lại."
 },

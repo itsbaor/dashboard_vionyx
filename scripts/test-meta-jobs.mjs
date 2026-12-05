@@ -53,6 +53,7 @@ globalThis.fetch = async (resource, options = {}) => {
     throw new Error('Unexpected POST ' + path);
   }
   if (path === '600001') return Response.json({ id: '600001', account_id: account.slice(4) });
+  if (path === '500001' && !videos.has('500001')) return Response.json({ error: { message: "Unsupported get request. Object with ID '500001' does not exist, cannot be loaded due to missing permissions, or does not support this operation.", code: 100, error_subcode: 33 } }, { status: 400 });
   if (path === 'me') return Response.json({ id: '200002', name: 'Fixture system user' });
   if (path === 'me/permissions') return Response.json({ data: [{ permission: 'ads_management', status: 'granted' }] });
   if (path === 'me/adaccounts') return Response.json({ data: [{ id: account, name: 'Fixture account', account_status: 1, currency: 'USD' }, { id: other, name: 'Other', account_status: 1, currency: 'USD' }] });
@@ -179,6 +180,38 @@ job = (await call('/api/meta-jobs/item?id=' + jobId, member)).data.job;
 assert.equal(job.deleted, true);
 assert.equal(job.note, 'Deleted on Meta');
 assert.equal((await call('/api/meta-jobs/delete-campaign', member, { id: jobId, campaign: '600001' })).status, 409);
+
+// Meta loses a copied video (no longer listed, "does not exist" when read): after 15 minutes the job copies
+// the library file again instead of polling for hours, then finishes.
+{
+  posts.length = 0;
+  const made = await call('/api/meta-jobs/submit', member, { campaigns: [{ key: 'lost', account, adsets: [{ input: { ...base, name: 'VIO_LOST' }, media: [{ lib: LIB, name: 'Win clip.mp4' }] }] }] });
+  assert.equal(made.status, 201);
+  const lostId = made.data.jobs[0].id;
+  videos.delete('500001');
+  due();
+  await tick();
+  let lost = (await call('/api/meta-jobs/item?id=' + lostId, member)).data.job;
+  assert.equal(lost.state, 'waiting');
+  assert.match(lost.note, /processing videos: 0\/1/);
+  const copiesBefore = fileUrls;
+  const stored = JSON.parse(sqlite.prepare('SELECT progress FROM meta_job WHERE id = ?').get(lostId).progress);
+  stored.missing['500001'] = Date.now() - 16 * 60000;
+  sqlite.prepare('UPDATE meta_job SET progress = ? WHERE id = ?').run(JSON.stringify(stored), lostId);
+  due();
+  await tick();
+  lost = (await call('/api/meta-jobs/item?id=' + lostId, member)).data.job;
+  assert.ok(lost.log.some(entry => /no longer has “Win clip.mp4”/.test(entry.message)), JSON.stringify(lost.log.slice(-3)));
+  due();
+  await tick();
+  assert.equal(fileUrls, copiesBefore + 1, 'the lost video is copied again');
+  videos.set('500001', 'ready');
+  due();
+  await tick();
+  lost = (await call('/api/meta-jobs/item?id=' + lostId, member)).data.job;
+  assert.equal(lost.state, 'done', JSON.stringify(lost.log.slice(-3)));
+  assert.equal((await call('/api/meta-jobs/remove', member, { id: lostId })).status, 200);
+}
 
 // A failed ad set: the job stops with the reason; a retry continues without creating the campaign again.
 posts.length = 0;

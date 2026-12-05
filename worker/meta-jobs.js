@@ -228,7 +228,7 @@ async function jobMediaRound(env, token, job, spec, deadline) {
   await jobSave(env, job, {});
 }
 
-async function jobVideoStep(token, job, spec) {
+async function jobVideoStep(env, token, job, spec) {
   const ids = [...new Set(spec.adsets.flatMap((set, s) => set.input.media === 'video' ? job.progress.media[s].map(item => item.id) : []))];
   if (!ids.length) return;
   jobGate(job);
@@ -236,6 +236,35 @@ async function jobVideoStep(token, job, spec) {
   for (let start = 0; start < ids.length; start += 50) rows.push(...await metaVideoPoll(token, job.account, ids.slice(start, start + 50)));
   const failed = rows.filter(video => video.state === 'error');
   if (failed.length) throw metaError(`Meta could not process ${failed.length} video${failed.length === 1 ? '' : 's'} (${failed.map(video => video.id).join(', ')}). Remove ${failed.length === 1 ? 'it' : 'them'} or upload again.`, 409);
+  // A video Meta gave an ID for but no longer has (not in the account's list, "does not exist" when read) is
+  // copied again after 15 minutes, twice at most, instead of being polled for hours (each poll is an error).
+  const lost = rows.filter(video => video.state === 'unreadable' && /does not exist/i.test(video.error || ''));
+  const missing = job.progress.missing ||= {};
+  for (const id of Object.keys(missing)) if (!lost.some(video => video.id === id)) delete missing[id];
+  const gone = [];
+  for (const video of lost) {
+    missing[video.id] ||= Date.now();
+    if (Date.now() - missing[video.id] > 15 * 60000) gone.push(video.id);
+  }
+  if (gone.length) {
+    const recopies = job.progress.recopies ||= {}, libs = new Map();
+    spec.adsets.forEach((set, s) => set.media.forEach((item, m) => {
+      const id = job.progress.media[s][m]?.id;
+      if (!gone.includes(id)) return;
+      if (!item.lib || (recopies[item.lib] || 0) >= 2) throw metaError(`Meta lost the video “${item.name}” (${id}). Remove it from the ad set or upload it again, then retry.`, 409);
+      libs.set(item.lib, item.name);
+      job.progress.media[s][m] = null;
+    }));
+    for (const [lib, name] of libs) {
+      recopies[lib] = (recopies[lib] || 0) + 1;
+      await env.DB.prepare('DELETE FROM media_meta WHERE media_id = ? AND account_id = ?').bind(lib, job.account).run();
+      if (job.progress.uploads) delete job.progress.uploads[lib];
+      jobLog(job.progress, 'videos', `Meta no longer has “${name}”: copying it into the ad account again.`, false);
+    }
+    for (const id of gone) delete missing[id];
+    job.progress.mediaLogged = false;
+    throw jobWait(`Copying ${libs.size} lost video${libs.size === 1 ? '' : 's'} into the ad account again`, 1);
+  }
   const ready = rows.filter(video => video.ready).length;
   if (ready < ids.length) {
     // Polled every 1 to 5 minutes: each check is a call on the ad account's hourly limit.
@@ -328,7 +357,7 @@ async function jobRun(env, token, job, deadline) {
     await jobSave(env, job, { state: 'running', step: 'media', note: 'Copying media into the ad account' });
     await jobMediaStep(env, token, job, spec, deadline);
     job.step = 'videos';
-    await jobVideoStep(token, job, spec);
+    await jobVideoStep(env, token, job, spec);
     job.step = 'create';
     job.note = 'Creating on Meta';
     await jobCreateStep(env, token, job, spec, deadline);
