@@ -207,6 +207,7 @@ const metaPanel = (() => {
       if (!session.connected) return;
       accounts = await collect('accounts');
       renderAccounts();
+      renderQueue();
       if (!current() && accounts.filter(item => Number(item.account_status) === 1).length === 1) {
         get('account').value = accounts.find(item => Number(item.account_status) === 1).id;
         renderAccounts();
@@ -564,6 +565,7 @@ const metaPanel = (() => {
     get('stage-back').hidden = stage === 0;
     get('stage-next').hidden = stage === stages.length - 1;
     get('stage-submit').hidden = stage !== stages.length - 1;
+    get('stage-queue').hidden = stage !== stages.length - 1;
     if (stage === stages.length - 1) renderReview();
     if (focus) stages[stage].querySelector('legend').focus();
     syncStudioButtons();
@@ -588,13 +590,10 @@ const metaPanel = (() => {
         if (end && Date.parse(end) <= Math.max(Date.now(), Date.parse(start) || 0)) throw new Error('End time must be in the future and after the start.');
       }
       if (index === 3 && field('media').value !== 'existing') {
-        const chosen = mediaChosen();
-        if (uploading) throw new Error('Wait for the uploads to finish.');
-        if (pushing) throw new Error('Wait until the selected files finish copying to this ad account.');
-        if (!chosen.length) throw new Error(mediaKind() === 'video' ? 'Select at least one video.' : 'Select at least one image.');
-        if (chosen.length > MEDIA_LIMIT) throw new Error(`Select up to ${MEDIA_LIMIT} per campaign.`);
-        const waiting = mediaKind() === 'video' ? chosen.filter(option => !mediaInfo.get('video:' + option.value)?.ready).length : 0;
-        if (waiting) { pollVideos(true); throw new Error(`${waiting} video${waiting === 1 ? ' is' : 's are'} still processing on Meta. This page checks every few seconds; continue once ${waiting === 1 ? 'it is' : 'they are'} ready.`); }
+        // Files still copying into the account or processing on Meta are fine: the queue waits for them.
+        if (uploading) throw new Error('Wait for the uploads from this computer to finish.');
+        if (!chosenTotal()) throw new Error(mediaKind() === 'video' ? 'Select at least one video.' : 'Select at least one image.');
+        if (chosenTotal() > MEDIA_LIMIT) throw new Error(`Select up to ${MEDIA_LIMIT} per campaign.`);
       }
       if (index === 2) {
         const selected = countries(field('countries').value), excluded = countries(field('excludedCountries').value);
@@ -1041,11 +1040,42 @@ const metaPanel = (() => {
     conditionalFields();
     if (event.target.name === 'media') loadAssets();
   };
-  form.onsubmit = event => {
-    event.preventDefault();
-    if (busy || !current()) return message('Select a Meta ad account first.', true, 'create-result');
-    if (stage !== stages.length - 1) return nextStage();
-    for (let index = 0; index < stages.length; index++) if (!checkStage(index)) return;
+  // --- campaign queue -----------------------------------------------------------------------------------------
+  // The form becomes a draft: its payload, its ad account and its media (library file IDs, so another account
+  // can get its own copy). Drafts are edited in the queue table, then created one by one in the background:
+  // copy media into the account, wait until Meta has processed every video, create. The form stays free.
+  const QUEUE_KEY = 'vionyx_campaign_queue_v1';
+  const sleep = seconds => new Promise(resolve => setTimeout(resolve, seconds * 1000));
+  let queue = [];
+  try { queue = JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]').map(d => ({ ...d, status: ['done', 'error'].includes(d.status) ? d.status : 'draft', note: d.status === 'done' ? d.note : d.status === 'error' ? d.note : '' })); } catch { queue = []; }
+  const saveQueue = () => { try { localStorage.setItem(QUEUE_KEY, JSON.stringify(queue)); } catch {} };
+  const draftDecimals = d => new Intl.NumberFormat('en', { style: 'currency', currency: d.currency || 'USD' }).resolvedOptions().maximumFractionDigits;
+  const SKIP_STATE = new Set(['videoId', 'imageHash']);
+  function formState() {
+    const state = {};
+    for (const element of form.elements) {
+      if (!element.name || SKIP_STATE.has(element.name) || element.type === 'file' || element.type === 'submit' || element.type === 'button') continue;
+      if (element.type === 'checkbox' || element.type === 'radio') { if (element.checked) (state[element.name] ||= []).push(element.value); else state[element.name] ||= []; }
+      else if (element.multiple) state[element.name] = [...element.selectedOptions].map(option => option.value);
+      else state[element.name] = element.value;
+    }
+    return state;
+  }
+  function restoreForm(state) {
+    for (const element of form.elements) {
+      if (!element.name || !(element.name in state) || SKIP_STATE.has(element.name) || element.type === 'file') continue;
+      const value = state[element.name];
+      if (element.type === 'checkbox' || element.type === 'radio') element.checked = value.includes(element.value);
+      else if (element.multiple) for (const option of element.options) option.selected = value.includes(option.value);
+      else {
+        if (element.tagName === 'SELECT' && value && ![...element.options].some(option => option.value === value)) element.add(new Option(value, value));
+        element.value = value;
+      }
+    }
+  }
+  // Checks every step and returns the payload the create call needs (media IDs are filled in when it runs).
+  function buildDraft() {
+    for (let index = 0; index < stages.length; index++) if (!checkStage(index)) return null;
     const data = new FormData(form);
     const input = Object.fromEntries(data);
     try {
@@ -1058,28 +1088,243 @@ const metaPanel = (() => {
       input.placements = input.placementMode === 'manual' ? data.getAll('placements') : [];
       if (input.placementMode === 'manual' && !input.placements.length) throw new Error('Select at least one manual placement.');
       input.categories = data.getAll('categories');
-      input.imageHashes = data.getAll('imageHash');
-      input.videoIds = data.getAll('videoId');
       input.thumbnailHash = data.get('thumbnailHash') || '';
-      input.creativeNames = input.media === 'existing' ? [] : mediaChosen().map(option => option.text);
       input.locales = data.getAll('locales').map(Number);
       input.advantageAudience = input.advantageAudience === 'yes';
       input.start = iso(input.start);
       input.end = iso(input.end);
-    } catch (error) { return message(error.message, true, 'create-result'); }
-    const account = current();
-    const ads = input.media === 'existing' ? 'existing creative' : `${input.videoIds.length + input.imageHashes.length} ad${input.videoIds.length + input.imageHashes.length === 1 ? '' : 's'}`;
-    confirmDialog({ title: 'Create this campaign?', rows: [['Campaign', `<b>${esc(input.name)}</b>`], ['Ad account', `${esc(account.name)} <small>${esc(account.id)}</small>`],
-      ['Budget', `${esc(form.elements.budget.value)} ${esc(currency())}`], ['Countries', esc(input.countries.join(', ') || 'All')], ['Ads', esc(ads)]],
-      intro: 'It is created <b>paused</b>: nothing spends until you turn it on in Campaigns.', confirmText: 'Create campaign', tone: 'primary' }).then(ok => { if (ok) write(async () => {
-      const data = await api('create', {}, { ...input, account: account.id, requestId: crypto.randomUUID() });
-      const adCount = data.adCount || data.created.ads?.length || 1;
-      message('', false, 'create-result');
-      get('created-text').textContent = `✓ Đã tạo “${input.name}” (${data.created.campaign}) · ${adCount} ad · đang Paused, bật ở màn Campaigns.`;
-      get('created').hidden = false;
-      get('created').scrollIntoView({ block: 'nearest' });
+      delete input.videoId; delete input.imageHash;
+    } catch (error) { message(error.message, true, 'create-result'); return null; }
+    const account = current(), kind = field('media').value, media = [];
+    if (kind !== 'existing') {
+      for (const option of mediaChosen()) {
+        const lib = libRows().find(row => row.meta_id === option.value);
+        media.push({ lib: lib?.id || '', metaId: option.value, account: account.id, name: option.text.trim() });
+      }
+      for (const row of libRows()) if (libPicked.has(libKey(row.id)) && !row.meta_id) media.push({ lib: row.id, metaId: '', account: '', name: row.name });
+    }
+    return { id: crypto.randomUUID(), account: account.id, accountName: account.name, currency: account.currency, kind, input, media, form: formState(), status: 'draft', note: '' };
+  }
+  function addDraft(draft) {
+    queue.push(draft);
+    saveQueue();
+    renderQueue();
+    return draft;
+  }
+  async function waitVideos(d, ids) {
+    let delay = 8;
+    for (;;) {
+      let rows;
+      try { rows = (await api('video-status', { account: d.account, ids: ids.slice(0, 50).join(',') })).rows; delay = 8; }
+      catch (error) { if (error.status === 401) throw error; delay = Math.min(120, error.status === 429 ? Math.max(60, delay * 2) : delay * 2); }
+      if (rows) {
+        const failed = rows.filter(video => video.state === 'error');
+        if (failed.length) throw new Error(`Meta could not process ${failed.length} video${failed.length === 1 ? '' : 's'}. Remove ${failed.length === 1 ? 'it' : 'them'} and try again.`);
+        const ready = rows.filter(video => video.ready).length;
+        if (ready >= ids.length) return;
+        d.note = `Meta is processing videos: ${ready}/${ids.length} ready`;
+        renderQueue();
+      }
+      await sleep(delay);
+    }
+  }
+  async function runDraft(d) {
+    if (['waiting', 'creating', 'done'].includes(d.status)) return;
+    d.status = 'waiting'; d.note = 'Starting…'; renderQueue();
+    try {
+      const ids = [];
+      for (const [index, item] of d.media.entries()) {
+        if (item.metaId && item.account === d.account) { ids.push(item.metaId); continue; }
+        if (!item.lib) throw new Error(`“${item.name}” exists only in another ad account. Pick it from the team library instead.`);
+        const label = `Copying ${index + 1}/${d.media.length} · ${item.name}`;
+        d.note = label; renderQueue();
+        const result = await VionyxLibrary.copy({ id: item.lib }, d.account,
+          share => { d.note = `${label} · ${Math.round(share * 100)}%`; renderQueue(); },
+          (seconds, reason, throttled) => { d.note = `${label} · ${VionyxLibrary.waitText(seconds, throttled)}`; renderQueue(); });
+        item.metaId = result.id || result.hash; item.account = d.account; saveQueue();
+        ids.push(item.metaId);
+      }
+      if (d.kind === 'video' && ids.length) await waitVideos(d, ids);
+      const body = { ...d.input, account: d.account };
+      if (d.kind === 'video') { body.videoIds = ids; body.imageHashes = []; }
+      if (d.kind === 'image') { body.imageHashes = ids; body.videoIds = []; }
+      body.creativeNames = d.kind === 'existing' ? [] : d.media.map(item => item.name);
+      for (let attempt = 1; ; attempt++) {
+        d.status = 'creating'; d.note = 'Creating on Meta…'; renderQueue();
+        try {
+          const data = await api('create', {}, { ...body, requestId: crypto.randomUUID() });
+          const ads = data.adCount || data.created.ads?.length || 1;
+          d.status = 'done'; d.created = data.created.campaign; d.note = `${data.created.campaign} · ${ads} ad${ads === 1 ? '' : 's'} · paused`;
+          break;
+        } catch (error) {
+          if (error.status === 409 && /processing|thumbnail/i.test(error.message) && attempt < 20) {
+            d.status = 'waiting'; d.note = 'Meta is still finishing a video, trying again shortly…'; renderQueue();
+            await sleep(30); continue;
+          }
+          throw error;
+        }
+      }
+      say(`Created “${d.input.name}” (paused)`);
       if (typeof campaignsPanel !== 'undefined') campaignsPanel.stale();
-    }, 'create-result'); });
+    } catch (error) {
+      d.status = 'error'; d.note = error.message || 'Could not create the campaign.';
+      if (error.status === 401) connection({ connected: false });
+    }
+    saveQueue(); renderQueue();
+  }
+  // Up to three drafts run at once; copies into one ad account are throttled by VionyxLibrary.
+  let runners = 0;
+  const runList = [];
+  function runDrafts(list) {
+    for (const d of list) if (['draft', 'error'].includes(d.status) && !runList.includes(d)) { d.status = 'draft'; d.note = 'In line…'; runList.push(d); }
+    renderQueue();
+    while (runners < 3 && runList.length) (async () => { runners++; while (runList.length) await runDraft(runList.shift()); runners--; })();
+  }
+  const accountOptions = selected => accounts.filter(item => !accountOff(item) || item.id === selected)
+    .map(item => `<option value="${esc(item.id)}"${item.id === selected ? ' selected' : ''}>${esc(item.name || item.id)}</option>`).join('');
+  function renderQueue() {
+    const card = get('queue-card');
+    card.hidden = !queue.length;
+    if (!queue.length) return;
+    const busyCount = queue.filter(d => ['waiting', 'creating'].includes(d.status)).length, open = queue.filter(d => ['draft', 'error'].includes(d.status) && !runList.includes(d)).length;
+    get('queue-count').textContent = queue.length;
+    get('queue-run').textContent = open ? `Create all (${open})` : busyCount ? `Running ${busyCount}…` : 'Create all';
+    get('queue-run').disabled = !open;
+    get('queue-clear').disabled = !queue.some(d => d.status === 'done');
+    const focusKey = document.activeElement?.closest?.('#meta-queue-body') ? document.activeElement.dataset.q + ':' + document.activeElement.closest('tr')?.dataset.id : '';
+    if (focusKey) { // do not re-render the row being typed in; refresh status cells only
+      for (const d of queue) {
+        const row = get('queue-body').querySelector(`tr[data-id="${d.id}"]`);
+        if (row) row.querySelector('.mq-status').innerHTML = statusCell(d);
+      }
+      return;
+    }
+    get('queue-body').innerHTML = queue.map((d, index) => {
+      const locked = !['draft', 'error'].includes(d.status) || runList.includes(d);
+      const movable = d.kind !== 'existing' && d.media.every(item => item.lib);
+      const media = d.kind === 'existing' ? '1 existing creative' : `${d.media.length} ${d.kind === 'video' ? 'video' : 'image'}${d.media.length === 1 ? '' : 's'}`;
+      return `<tr data-id="${d.id}"><td>${index + 1}</td>`
+        + `<td><input class="mq-name" data-q="name" value="${esc(d.input.name)}" ${locked ? 'disabled' : ''} aria-label="Campaign name"></td>`
+        + `<td><select class="mq-acc" data-q="account" ${locked || !movable ? 'disabled' : ''} title="${movable ? '' : 'Media picked from this ad account (not the library) cannot move to another account'}" aria-label="Ad account">${accountOptions(d.account)}</select></td>`
+        + `<td><span class="mq-budget-box"><input class="mq-budget" data-q="budget" inputmode="decimal" value="${esc(String(Number(d.input.budget) / 10 ** draftDecimals(d)))}" ${locked ? 'disabled' : ''} aria-label="Budget"><small>${esc(d.currency)}</small></span></td>`
+        + `<td><input class="mq-geo" data-q="countries" value="${esc(d.input.countries.join(', '))}" placeholder="Worldwide" ${locked ? 'disabled' : ''} aria-label="Countries"></td>`
+        + `<td class="mq-media" title="${esc(d.media.map(item => item.name).join('\n'))}">${esc(media)}</td>`
+        + `<td class="mq-status">${statusCell(d)}</td>`
+        + `<td><div class="mq-actions"><button type="button" data-qa="run" ${locked || d.status === 'done' ? 'disabled' : ''} title="Create this one now">▶</button><button type="button" data-qa="dup" title="Duplicate this campaign">⧉</button><button type="button" data-qa="edit" ${locked ? 'disabled' : ''} title="Open in the form to change everything">✎</button><button type="button" data-qa="remove" ${['waiting', 'creating'].includes(d.status) || runList.includes(d) ? 'disabled' : ''} title="Remove from the queue">×</button></div></td></tr>`;
+    }).join('');
+  }
+  const STATE_TEXT = { draft: 'Draft', waiting: 'Waiting', creating: 'Creating', done: 'Created', error: 'Failed' };
+  const statusCell = d => `<span class="mq-state" data-s="${d.status}">${runList.includes(d) ? 'In line' : STATE_TEXT[d.status]}</span>${d.note && !(runList.includes(d) && d.note === 'In line…') ? `<span class="mq-note">${esc(d.note)}</span>` : ''}`;
+  get('queue-body').addEventListener('change', event => {
+    const control = event.target.closest('[data-q]'), d = queue.find(item => item.id === control?.closest('tr')?.dataset.id);
+    if (!d || !['draft', 'error'].includes(d.status)) return;
+    const key = control.dataset.q, value = control.value;
+    try {
+      if (key === 'name') { if (!value.trim()) throw new Error('A campaign needs a name.'); d.input.name = value.trim(); }
+      if (key === 'countries') {
+        const list = countries(value);
+        if (list.length > 70 || list.some(code => !/^[A-Z]{2}$/.test(code))) throw new Error('Use two-letter country codes such as VN, US, or GB.');
+        d.input.countries = list;
+      }
+      if (key === 'budget') {
+        const parts = /^(\d+)(?:[.,](\d+))?$/.exec(value.trim()), places = draftDecimals(d);
+        if (!parts || (parts[2]?.length || 0) > places) throw new Error('Enter a valid budget in ' + d.currency + '.');
+        const amount = Number(parts[1] + (parts[2] || '').padEnd(places, '0'));
+        if (!amount) throw new Error('Enter a positive budget.');
+        d.input.budget = String(amount);
+      }
+      if (key === 'account') {
+        const account = accounts.find(item => item.id === value);
+        if (!account) return;
+        if (account.currency !== d.currency) {
+          const amount = Number(d.input.budget) / 10 ** draftDecimals(d);
+          d.currency = account.currency;
+          d.input.budget = String(Math.max(1, Math.round(amount * 10 ** draftDecimals(d))));
+          say(`Currency is now ${account.currency}: check the budget.`);
+        }
+        d.account = account.id; d.accountName = account.name;
+        d.input.thumbnailHash = ''; // an image hash belongs to one ad account
+      }
+      if (d.status === 'error') { d.status = 'draft'; d.note = ''; }
+      saveQueue();
+    } catch (error) { say(error.message); }
+    control.blur();
+    renderQueue();
+  });
+  get('queue-body').addEventListener('click', async event => {
+    const button = event.target.closest('[data-qa]'), d = queue.find(item => item.id === button?.closest('tr')?.dataset.id);
+    if (!d) return;
+    const action = button.dataset.qa;
+    if (action === 'run') return runDrafts([d]);
+    if (action === 'dup') {
+      const copy = JSON.parse(JSON.stringify(d));
+      Object.assign(copy, { id: crypto.randomUUID(), status: 'draft', note: '', created: '' });
+      copy.input.name = d.input.name + ' copy';
+      queue.splice(queue.indexOf(d) + 1, 0, copy);
+      saveQueue(); renderQueue();
+      get('queue-body').querySelector(`tr[data-id="${copy.id}"] [data-q="name"]`)?.select();
+      return;
+    }
+    if (action === 'remove') { queue = queue.filter(item => item !== d); saveQueue(); return renderQueue(); }
+    if (action === 'edit') return loadDraft(d);
+  });
+  get('queue-run').onclick = () => runDrafts(queue);
+  get('queue-clear').onclick = () => { queue = queue.filter(d => d.status !== 'done'); saveQueue(); renderQueue(); };
+  // Puts a draft back into the form (same account, every field and its media) and takes it out of the queue.
+  async function loadDraft(d) {
+    if (!accounts.some(item => item.id === d.account)) return say('This ad account is not available with the current Meta token.');
+    if (get('account').value !== d.account) { get('account').value = d.account; renderAccounts(); await setupAccount(); }
+    form.reset();
+    restoreForm(d.form);
+    field('name').value = d.input.name;
+    field('countries').value = d.input.countries.join(', ');
+    field('budget').value = String(Number(d.input.budget) / 10 ** decimals());
+    conditionalFields();
+    get('locale-summary').textContent = localeSummary();
+    await loadAssets();
+    if (d.kind !== 'existing') {
+      for (const option of mediaSelect().options) option.selected = false;
+      libPicked.clear();
+      for (const item of d.media) {
+        if (item.metaId && item.account === d.account) selectMeta(mediaKind(), item.metaId, item.name);
+        else { const row = libRows().find(entry => entry.id === item.lib); if (row && !libPicked.has(libKey(row.id))) toggleLibrary(row); }
+      }
+      if (mediaKind() === 'video') pollVideos(true);
+      renderMedia();
+    }
+    queue = queue.filter(item => item !== d); saveQueue(); renderQueue();
+    get('created').hidden = true;
+    reached = stages.length - 1;
+    showStudio(true, true);
+    showStage(0);
+    message(`Loaded “${d.input.name}” from the queue. Add it back or create it when done.`, false, 'create-result');
+  }
+  get('stage-queue').onclick = () => {
+    if (!current()) return message('Select a Meta ad account first.', true, 'create-result');
+    const draft = buildDraft();
+    if (!draft) return;
+    addDraft(draft);
+    message(`Added “${draft.input.name}” to the queue (${queue.length}). The form keeps every field: change what differs and add the next one.`, false, 'create-result');
+    get('queue-card').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (!current()) return message('Select a Meta ad account first.', true, 'create-result');
+    if (stage !== stages.length - 1) return nextStage();
+    const draft = buildDraft();
+    if (!draft) return;
+    const account = current(), pending = draft.media.filter(item => !item.metaId).length;
+    const ads = draft.kind === 'existing' ? 'existing creative' : `${draft.media.length} ad${draft.media.length === 1 ? '' : 's'}`;
+    const ok = await confirmDialog({ title: 'Create this campaign?', rows: [['Campaign', `<b>${esc(draft.input.name)}</b>`], ['Ad account', `${esc(account.name)} <small>${esc(account.id)}</small>`],
+      ['Budget', `${esc(form.elements.budget.value)} ${esc(currency())}`], ['Countries', esc(draft.input.countries.join(', ') || 'All')], ['Ads', esc(ads)]],
+      intro: 'It is created <b>paused</b>: nothing spends until you turn it on in Campaigns.'
+        + (pending || draft.kind === 'video' ? ' If videos are still copying or processing on Meta, it waits in the queue and is created as soon as they are ready.' : ''),
+      confirmText: 'Create campaign', tone: 'primary' });
+    if (!ok) return;
+    addDraft(draft);
+    runDrafts([draft]);
+    message(`“${draft.input.name}” is in the queue and will be created as soon as its media is ready. The form keeps every field for the next one.`, false, 'create-result');
+    get('queue-card').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
   edit.onsubmit = event => {
     event.preventDefault();
@@ -1252,5 +1497,6 @@ const metaPanel = (() => {
     message(`Copied “${campaign.name}”. Change the name, countries or media, then create.${skipped ? ` ${skipped} ad${skipped === 1 ? ' was' : 's were'} not copied (only one media type, up to ${MEDIA_LIMIT}).` : ''}${!adset ? ' The source has no ad set: check the audience.' : ''}`, false, 'create-result');
   }
   conditionalFields();
+  renderQueue();
   return { open, create, duplicate, clear: () => { form.reset(); stage = reached = 0; get('connect').reset(); selectConnectionTab(connectionTabs[0]); conditionalFields(); connection({ connected: false }); } };
 })();

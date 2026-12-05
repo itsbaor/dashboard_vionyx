@@ -115,7 +115,29 @@
 .meta-locale-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:2px 10px;max-height:180px;overflow:auto}
 .meta-grid .meta-locale-list label{display:flex;grid-template-columns:none;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:3px 0;cursor:pointer}
 .meta-grid .meta-locale-list input{width:auto;min-height:0;margin:0}
-.meta-created{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:16px;padding:12px 14px;border:1px solid #c7ecdf;border-radius:12px;background:#eefaf5;color:#126048;font-weight:700}
+.mq-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+  .mq-head>div:first-child{flex:1 1 360px}
+  .mq-head h3{margin:0 0 4px}
+  .mq-count{display:inline-block;min-width:22px;padding:1px 7px;border-radius:9px;background:#eef1ff;color:#3246c2;font-size:11px;text-align:center}
+  .mq-table{width:100%;border-collapse:collapse}
+  .mq-table th{white-space:nowrap}
+  .mq-table td{vertical-align:middle;font-size:12px}
+  .mq-table input,.mq-table select{width:100%;min-width:0;height:32px;border:1px solid #dfe5ef;border-radius:8px;padding:0 8px;font:600 12px 'DM Sans';color:#22324a;background:#fff;box-sizing:border-box}
+  .mq-table input:focus,.mq-table select:focus{outline:none;border-color:#8293f5;box-shadow:0 0 0 3px #7185ef1c}
+  .mq-table input:disabled,.mq-table select:disabled{background:#f6f8fb;color:#6a7a90}
+  .mq-name{min-width:300px}.mq-acc{min-width:170px}.mq-budget{width:110px}.mq-geo{min-width:120px}
+  .mq-budget-box{display:flex;align-items:center;gap:4px}.mq-budget-box small{color:#8592a5;font-weight:700}
+  .mq-media{color:#53627e;font-weight:600;white-space:nowrap}
+  .mq-state{display:inline-block;padding:2px 8px;border-radius:7px;font-size:10px;font-weight:800;white-space:nowrap}
+  .mq-state[data-s="draft"]{background:#edf1f6;color:#53627e}.mq-state[data-s="waiting"]{background:#fff4e0;color:#a15c07}
+  .mq-state[data-s="creating"]{background:#eef1ff;color:#3246c2}.mq-state[data-s="done"]{background:#e8f7f1;color:#0f7a5c}.mq-state[data-s="error"]{background:#fde8e7;color:#b42318}
+  .mq-note{display:block;margin-top:3px;max-width:260px;color:#7a889c;font-size:10.5px;font-weight:600;overflow-wrap:anywhere}
+  .mq-state[data-s="error"]+.mq-note{color:#b42318}
+  .mq-actions{display:flex;gap:4px;justify-content:flex-end;white-space:nowrap}
+  .mq-actions button{height:28px;min-width:28px;padding:0 8px;border:1px solid #e1e7f0;border-radius:7px;background:#fff;color:#44556d;font:700 11px 'DM Sans';cursor:pointer}
+  .mq-actions button:hover:not(:disabled){border-color:#b9c5ff;color:#3246c2}
+  .mq-actions button:disabled{opacity:.4;cursor:default}
+  .meta-created{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:16px;padding:12px 14px;border:1px solid #c7ecdf;border-radius:12px;background:#eefaf5;color:#126048;font-weight:700}
 .meta-created span{margin-right:auto}
   #meta-editor-dialog{width:min(740px,calc(100% - 24px));max-height:min(88dvh,800px);margin:auto;padding:0;border:1px solid #dbe3f1;border-radius:18px;background:white;color:#1c2c44;box-shadow:0 25px 90px #0c183d55;overflow:auto}
   #meta-editor-dialog::backdrop{background:#101a34a8}
@@ -315,9 +337,16 @@
         <div class="meta-created" id="meta-created" hidden><span id="meta-created-text"></span><button type="button" class="btn primary" id="meta-again">Tạo tiếp từ camp này</button><button type="button" class="btn" id="meta-to-list">Về Campaigns</button></div>
 <div class="meta-flow-footer">
 <p id="meta-create-result" class="meta-status" role="status"></p>
-          <div class="meta-buttons meta-stage-actions"><button type="button" id="meta-stage-back" class="btn" hidden>Back</button><button type="button" id="meta-stage-next" class="btn primary">Continue</button><button type="submit" id="meta-stage-submit" class="btn primary" hidden>Create paused campaign</button></div>
+          <div class="meta-buttons meta-stage-actions"><button type="button" id="meta-stage-back" class="btn" hidden>Back</button><button type="button" id="meta-stage-next" class="btn primary">Continue</button><button type="button" id="meta-stage-queue" class="btn" hidden title="Save this campaign to the queue and keep the form, to set up the next one">＋ Add to queue</button><button type="submit" id="meta-stage-submit" class="btn primary" hidden>Create paused campaign</button></div>
         </div>
       </form>
+    </section>
+    <section class="card meta-card mq-card" id="meta-queue-card" aria-label="Campaign queue" hidden>
+      <div class="mq-head">
+        <div><h3>Campaign queue <span class="mq-count" id="meta-queue-count"></span></h3><p class="meta-note">Edit several campaigns here at once. One still copying or processing videos waits by itself and is created as soon as Meta is ready: keep this tab open.</p></div>
+        <div class="meta-buttons"><button type="button" class="btn" id="meta-queue-clear">Remove created</button><button type="button" class="btn primary" id="meta-queue-run">Create all</button></div>
+      </div>
+      <div class="tablewrap"><table class="mq-table"><thead><tr><th>#</th><th>Campaign name</th><th>Ad account</th><th>Budget</th><th>Countries</th><th>Media</th><th>Status</th><th></th></tr></thead><tbody id="meta-queue-body"></tbody></table></div>
     </section>
   </div>
 </section>

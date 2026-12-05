@@ -21,6 +21,40 @@ function confirmDialog({ title, intro = '', rows = [], list = null, warn = '', c
 }
 const notifyError = (title, error) => confirmDialog({ title, intro: esc(error?.message || String(error)), confirmText: 'OK', tone: 'primary', alertOnly: true });
 
+// Adds a search box to a long <select> (apps, UAs). The select stays the source of truth: picking an item sets
+// its value and fires 'change', so existing handlers keep working; options rewritten later are picked up on open.
+function searchSelect(select) {
+  const box = document.createElement('div'), trigger = document.createElement('button'), menu = document.createElement('div');
+  box.className = 'ss-box'; trigger.type = 'button'; trigger.className = 'select ss-trigger'; menu.className = 'ss-menu'; menu.hidden = true;
+  menu.innerHTML = '<input type="search" placeholder="Search…" aria-label="Search"><div class="ss-list" role="listbox"></div>';
+  select.hidden = true; select.after(box); box.append(trigger, menu, select);
+  const input = menu.querySelector('input'), list = menu.querySelector('.ss-list');
+  let active = 0;
+  const label = () => { trigger.textContent = select.selectedOptions[0]?.text || select.options[0]?.text || ''; trigger.dataset.active = String(Boolean(select.value)); };
+  const shown = () => { const q = input.value.trim().toLowerCase(); return [...select.options].filter(o => !q || o.text.toLowerCase().includes(q) || o.value.toLowerCase().includes(q)); };
+  const draw = () => {
+    const items = shown();
+    active = Math.min(active, Math.max(0, items.length - 1));
+    list.innerHTML = items.length ? items.map((o, i) => `<button type="button" role="option" data-v="${esc(o.value)}" aria-selected="${o.value === select.value}" class="${i === active ? 'ss-active' : ''}">${esc(o.text)}</button>`).join('') : '<div class="ss-empty">Nothing found</div>';
+  };
+  const close = () => { menu.hidden = true; trigger.setAttribute('aria-expanded', 'false'); };
+  const pick = value => { close(); if (select.value !== value) { select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })); } label(); trigger.focus(); };
+  trigger.onclick = () => { if (!menu.hidden) return close(); menu.hidden = false; trigger.setAttribute('aria-expanded', 'true'); input.value = ''; active = Math.max(0, [...select.options].findIndex(o => o.value === select.value)); draw(); input.focus(); list.querySelector('.ss-active')?.scrollIntoView({ block: 'nearest' }); };
+  input.oninput = () => { active = 0; draw(); };
+  input.onkeydown = event => {
+    const items = shown();
+    if (event.key === 'Escape') { event.preventDefault(); close(); trigger.focus(); }
+    else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); if (items.length) { active = (active + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length; draw(); list.querySelector('.ss-active')?.scrollIntoView({ block: 'nearest' }); } }
+    else if (event.key === 'Enter') { event.preventDefault(); if (items[active]) pick(items[active].value); }
+  };
+  list.onclick = event => { const b = event.target.closest('[data-v]'); if (b) pick(b.dataset.v); };
+  document.addEventListener('click', event => { if (!menu.hidden && !box.contains(event.target)) close(); });
+  new MutationObserver(label).observe(select, { childList: true, subtree: true });
+  select.addEventListener('change', label);
+  label();
+  return { refresh: label };
+}
+
 const campaignsPanel = (() => {
   const el = id => document.getElementById(id);
   const body = el('cmpBody');
@@ -147,6 +181,7 @@ const campaignsPanel = (() => {
     select.innerHTML = `<option value="">${label}</option>` + values.map(([value, text]) => `<option value="${esc(value)}">${esc(text)}</option>`).join('');
     if (values.some(([value]) => value === keep)) select.value = keep;
   }
+  const searchers = [searchSelect(el('cmpApp')), searchSelect(el('cmpOwner'))];
   function filters() {
     const apps = [...new Set(rows.map(row => row.app).filter(Boolean))].sort();
     fillSelect(el('cmpApp'), apps.map(app => [app, app + (appName(app) ? ' · ' + appName(app) : '')]), 'All apps');
