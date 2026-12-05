@@ -64,6 +64,10 @@ async function metaSecretCheck(env) {
       const app = await response.json().catch(() => ({}));
       if (response.ok && metaId(app.id)) row.app = { id: app.id, name: String(app.name || '').slice(0, 120) };
       else row.app_error = String(app.error?.message || 'HTTP ' + response.status).replaceAll(token, '[redacted]').slice(0, 200);
+      // Same call without a proof: Meta refuses it only when the app has "Require App Secret" on.
+      const bare = await fetch(new URL('me?fields=id', META_GRAPH), { headers: { authorization: 'Bearer ' + token, accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(15000) });
+      const answer = await bare.json().catch(() => ({}));
+      row.require_app_secret = bare.ok && answer.id ? false : metaProofRejected(answer.error) ? true : 'unknown: ' + String(answer.error?.message || bare.status).replaceAll(token, '[redacted]').slice(0, 120);
     } catch {}
   }));
   return { secret_set: Boolean(metaAppSecret), tokens: rows };
