@@ -351,7 +351,8 @@ const metaPanel = (() => {
   }
   async function loadRows() {
     const account = current()?.id;
-    if (!account) return;
+    // The campaign list only shows in the manager view; the builder (opened from Campaigns) never reads it.
+    if (!account || get('manager').hidden) return;
     const generation = ++readGeneration;
     const parent = rootScope();
     next = ''; rows = []; render('Loading campaigns…');
@@ -567,6 +568,7 @@ const metaPanel = (() => {
       : 'Find and manage campaigns, ad sets and ads in the selected account.';
     if (focus) get('studio-heading').focus();
     syncStudioButtons();
+    if (!builder && !rows.length) loadRows();
   }
   get('connect').onsubmit = event => {
     event.preventDefault();

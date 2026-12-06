@@ -137,7 +137,7 @@ const own = await call('/api/meta/update', { cookies: ua, data: { ...turnOn(), s
 assert.equal(own.status, 200);
 assert.equal(entities.get('100002').status, 'PAUSED');
 // Campaigns made from the shared admin/member sign-ins (before UAs had their own accounts) stay open to every UA.
-entities.set('100009', { id: '100009', name: 'V004 | via', objective: 'OUTCOME_APP_PROMOTION', status: 'PAUSED', effective_status: 'PAUSED', account_id: '100001' });
+entities.set('100009', { id: '100009', name: 'V009 | via', objective: 'OUTCOME_APP_PROMOTION', status: 'PAUSED', effective_status: 'PAUSED', account_id: '100001' });
 db.raw.prepare('INSERT INTO meta_activity (created_at, username, action, account_id, object_type, object_id, campaign_id, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
   .run(Date.now(), env.DASHBOARD_ADMIN_EMAIL, 'create', account, 'campaign', '100009', '100009', '{}');
 const shared = (await (await call('/api/meta/campaigns?account=' + account, { cookies: ua })).json()).rows.find(row => row.id === '100009');
@@ -147,11 +147,24 @@ const sharedOn = await call('/api/meta/update', { cookies: ua, data: { ...turnOn
 assert.equal(sharedOn.status, 200);
 assert.equal(entities.get('100009').status, 'ACTIVE');
 // Campaigns tab: a UA's overview lists only campaigns of their apps (roster Username column) or ones they made.
-entities.set('100010', { id: '100010', name: 'V009 | US | via', objective: 'OUTCOME_APP_PROMOTION', status: 'PAUSED', effective_status: 'PAUSED', account_id: '100001' });
+entities.set('100010', { id: '100010', name: 'V004 | US | via', objective: 'OUTCOME_APP_PROMOTION', status: 'PAUSED', effective_status: 'PAUSED', account_id: '100001' });
 const overviewIds = async cookies => (await (await call('/api/meta/overview?fresh=1', { cookies })).json()).rows.map(row => row.id).sort();
 assert.deepEqual(await overviewIds(admin), ['100002', '100009', '100010']);
 assert.deepEqual(await overviewIds(member), ['100002', '100009', '100010']);
-assert.deepEqual(await overviewIds(ua), ['100002', '100010']);
+assert.deepEqual(await overviewIds(ua), ['100002', '100009']);
+// The same rule on every Meta read and write by ID: the account's campaign list, duplicate, ad sets, turn on/off.
+const listIds = async cookies => (await (await call('/api/meta/campaigns?account=' + account, { cookies })).json()).rows.map(row => row.id).sort();
+assert.deepEqual(await listIds(admin), ['100002', '100009', '100010']);
+assert.deepEqual(await listIds(ua), ['100002', '100009']);
+assert.equal((await call(`/api/meta/source?account=${account}&id=100009`, { cookies: ua })).status, 200);
+const notMine = await call(`/api/meta/source?account=${account}&id=100010`, { cookies: ua });
+assert.equal(notMine.status, 403);
+assert.match((await notMine.json()).error, /not yours/);
+assert.equal((await call(`/api/meta/source?account=${account}&id=100010`, { cookies: admin })).status, 200);
+assert.equal((await call(`/api/meta/children?account=${account}&type=campaign&id=100010`, { cookies: ua })).status, 403);
+assert.equal((await call('/api/meta/update', { cookies: ua, data: { ...turnOn(), id: '100010' } })).status, 403);
+assert.equal(entities.get('100010').status, 'PAUSED');
+assert.equal((await call('/api/meta/update', { cookies: member, data: { ...turnOn(), id: '100010' } })).status, 200);
 
 // Pages: an admin gives a Page to one UA; nobody else (but admins) can advertise with it. Unassigned Pages stay open.
 const lan = await (await call('/api/users', { cookies: admin, data: { action: 'create', username: 'lan', name: 'Lan' } })).json();

@@ -1196,10 +1196,17 @@ async function metaRoute(request, env, user) {
     const account = String(input.account || url.searchParams.get('account') || '');
     await metaAccount(await route(account), account);
     const routed = token === session.token ? session : { ...session, token };
+    // A UA reaches only the campaigns of their own apps (app code in the name) or the ones they created.
+    const scope = ['campaigns', 'source', 'children', 'update'].includes(path) ? await userScope(env, user) : null;
+    const mine = row => !scope || scope.has(metaCampaignAppCode(row.name) || '') || row.created_by_user === user.email;
+    const scopeGuard = async (id, name) => {
+      if (!scope || mine({ name }) || mine((await metaCreators(env, [{ id: String(id), name }]))[0] || {})) return;
+      throw metaError('This campaign belongs to an app that is not yours.', 403);
+    };
     if (method === 'GET') {
       if (path === 'campaigns') {
         const page = await metaEdge(token, account + '/campaigns', META_FIELDS.campaign, after);
-        return json({ ...page, rows: await metaCreators(env, page.rows) });
+        return json({ ...page, rows: (await metaCreators(env, page.rows)).filter(mine) });
       }
       if (path === 'apps') {
         const page = await metaEdge(token, account + '/advertisable_applications', 'id,name,object_store_urls', after);
@@ -1220,11 +1227,19 @@ async function metaRoute(request, env, user) {
         if (!ids.length || ids.length > 50) throw metaError('Choose between 1 and 50 videos.');
         return json({ rows: await metaVideoPoll(token, account, ids) });
       }
-      if (path === 'source') return json(await metaSource(token, account, url.searchParams.get('id')));
+      if (path === 'source') {
+        const source = await metaSource(token, account, url.searchParams.get('id'));
+        await scopeGuard(source.campaign.id, source.campaign.name);
+        return json(source);
+      }
       if (path === 'children') {
         const type = url.searchParams.get('type');
         if (!['campaign', 'adset'].includes(type)) throw metaError('Invalid item type.');
         const entity = await metaEntity(token, account, url.searchParams.get('id'), type);
+        if (scope) {
+          const campaign = type === 'campaign' ? entity : await metaEntity(token, account, entity.campaign_id, 'campaign');
+          await scopeGuard(campaign.id, campaign.name);
+        }
         const child = type === 'campaign' ? 'adset' : 'ad';
         return json({ entity, ...await metaEdge(token, entity.id + (child === 'adset' ? '/adsets' : '/ads'), META_FIELDS[child], after) });
       }
@@ -1247,7 +1262,10 @@ async function metaRoute(request, env, user) {
     }
     if (method === 'POST' && path === 'update') {
       return json(await metaRunOnce(session, input.requestId, async () => {
-        const outcome = await metaUpdate(routed, account, input, campaignId => metaCampaignGuard(env, user, campaignId));
+        const outcome = await metaUpdate(routed, account, input, async campaignId => {
+          await metaCampaignGuard(env, user, campaignId);
+          if (scope) await scopeGuard(campaignId, (await metaEntity(token, account, campaignId, 'campaign')).name);
+        });
         await metaOverviewForget(token);
         await metaLog(env, user, {
           action: input.action === 'status' ? (input.status === 'ACTIVE' ? 'turn_on' : 'turn_off') : 'edit',
