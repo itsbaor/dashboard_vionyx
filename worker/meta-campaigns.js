@@ -8,6 +8,12 @@ const META_AGE = 28800;
 let metaAppSecret = '';
 const metaProofs = new Map(), metaForeign = new Set();
 function metaUseSecret(env) { metaAppSecret = String(env?.META_APP_SECRET || '').trim(); }
+// One token for every Business Manager: META_TOKEN, when set, stands in for META_MANAGE_TOKEN, META_SPEND_TOKEN and
+// META_EXTRA_TOKENS. Those stay as they are, so deleting META_TOKEN goes back to them.
+function metaSingleToken(env) {
+  const token = String(env?.META_TOKEN || '').trim();
+  return token ? { ...env, META_MANAGE_TOKEN: token, META_SPEND_TOKEN: token, META_EXTRA_TOKENS: '' } : env;
+}
 async function metaProof(token) {
   if (!metaAppSecret || !token || metaForeign.has(token)) return '';
   const cached = metaProofs.get(token);
@@ -37,8 +43,8 @@ async function metaFetch(token, url, init) {
 // Labels only: no token or secret ever leaves the worker.
 async function metaSecretCheck(env) {
   metaUseSecret(env);
-  const tokens = [['META_MANAGE_TOKEN', env.META_MANAGE_TOKEN], ['META_SPEND_TOKEN', env.META_SPEND_TOKEN],
-    ...metaExtraTokens(env).map((token, index) => ['META_EXTRA_TOKENS #' + (index + 1), token])].filter(([, token]) => token);
+  const tokens = (env.META_TOKEN ? [['META_TOKEN', env.META_MANAGE_TOKEN]] : [['META_MANAGE_TOKEN', env.META_MANAGE_TOKEN], ['META_SPEND_TOKEN', env.META_SPEND_TOKEN],
+    ...metaExtraTokens(env).map((token, index) => ['META_EXTRA_TOKENS #' + (index + 1), token])]).filter(([, token]) => token);
   const seen = new Map(), rows = [];
   for (const [name, token] of tokens) {
     if (seen.has(token)) { rows.push({ name, result: 'same token as ' + seen.get(token) }); continue; }
@@ -69,6 +75,15 @@ async function metaSecretCheck(env) {
       const answer = await bare.json().catch(() => ({}));
       row.require_app_secret = bare.ok && answer.id ? false : metaProofRejected(answer.error) ? true : 'unknown: ' + String(answer.error?.message || bare.status).replaceAll(token, '[redacted]').slice(0, 120);
     } catch {}
+    // What the token may do and how many ad accounts it reaches (a fresh list, not the cached one).
+    try {
+      const granted = await metaGraph(token, 'me/permissions');
+      row.permissions = (granted.data || []).filter(item => item.status === 'granted').map(item => String(item.permission)).filter(name => /^(ads_|business_)/.test(name)).sort();
+    } catch (error) { row.permissions_error = String(error.message || error).replaceAll(token, '[redacted]').slice(0, 160); }
+    try {
+      const listed = await metaAllAccounts(token, true, false);
+      row.ad_accounts = { total: listed.length, active: listed.filter(account => Number(account.account_status) === 1).length };
+    } catch (error) { row.ad_accounts_error = String(error.message || error).replaceAll(token, '[redacted]').slice(0, 160); }
   }));
   return { secret_set: Boolean(metaAppSecret), tokens: rows };
 }

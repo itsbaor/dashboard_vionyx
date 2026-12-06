@@ -226,4 +226,12 @@ assert.match(html, /id="users-create"/);
 assert.match(html, /const usersPanel = /);
 assert.match(html, /id="passwordDialog"/);
 assert.match(html, /id="users-pages-rows"/);
+// One token for every Business Manager: META_TOKEN replaces the manage, spend and extra tokens (the fixture
+// fetch only accepts the team token, so a call made with any other token fails the test).
+const single = { ...env, META_TOKEN: teamToken, META_MANAGE_TOKEN: 'stale-manage-token-0000000000000000000000000000', META_SPEND_TOKEN: 'stale-spend-token-00000000000000000000000000000', META_EXTRA_TOKENS: 'stale-extra-token-00000000000000000000000000000' };
+assert.deepEqual((await (await call('/api/meta/accounts', { cookies: admin, environment: single })).json()).rows.map(row => row.id), [account]);
+const secretCheck = await (await call('/api/meta/app-secret', { cookies: admin, environment: single })).json();
+assert.deepEqual(secretCheck.tokens.map(row => row.name), ['META_TOKEN']);
+assert.deepEqual(secretCheck.tokens[0].permissions, ['ads_management']);
+assert.deepEqual(secretCheck.tokens[0].ad_accounts, { total: 1, active: 1 });
 console.log('UA accounts: create, login, lock, reset, own password, Page assignment, campaign owner lock (shared sign-ins open), per-UA campaigns overview and Meta activity log passed.');
