@@ -75,7 +75,8 @@ const mediaOwner = (user, row) => user.role === 'admin' || row.uploaded_by === u
 const mediaSeen = (user, row) => !Number(row.private) || mediaOwner(user, row);
 async function mediaVisible(env, user, id) {
   const row = await mediaRow(env, id);
-  if (!mediaSeen(user, row)) throw mediaError('This media item no longer exists.', 404);
+  // Said plainly: the usual cause is a tab still showing the uploader's library after another account signed in.
+  if (!mediaSeen(user, row)) throw mediaError(`“${row.name}” is in ${row.uploaded_by}'s “Mine” list: only ${row.uploaded_by} and admins can use it. You are signed in as ${user.email}: sign in as ${row.uploaded_by}, or ask them to move it to Whole team.`, 403);
   return row;
 }
 
