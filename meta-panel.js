@@ -1011,7 +1011,7 @@ const metaPanel = (() => {
   }
   function blankCampaign(account = current()) {
     return {
-      id: uid(), account: account?.id || '', accountName: account?.name || '', currency: account?.currency || 'USD', auto: true, appName: '',
+      id: uid(), account: account?.id || '', accountName: account?.name || '', currency: account?.currency || 'USD', auto: false, appName: '',
       data: pick(defaults, [...CAMPAIGN_KEYS, ...BUDGET_KEYS]),
       adsets: [{ id: uid(), auto: true, data: pick(defaults, [...ADSET_KEYS, ...BUDGET_KEYS]), media: [] }]
     };
@@ -1141,9 +1141,7 @@ const metaPanel = (() => {
       restoreForm(merged(c, s));
       if (localesReady) setLocales(s?.data.locales);
       get('app-pick').value = apps.some(app => app.id === c.data.appId) ? c.data.appId : '';
-      get('auto-name').checked = Boolean(c.auto);
       get('auto-adset').checked = Boolean(s?.auto);
-      get('name-pattern').value = patterns.campaign;
       get('adset-pattern').value = patterns.adset;
       conditionalFields();
       get('locale-summary').textContent = localeSummary();
@@ -1167,7 +1165,6 @@ const metaPanel = (() => {
     form.hidden = bulk || !['campaign', 'adset'].includes(lvl);
     for (const set of form.querySelectorAll('fieldset[data-level]')) set.hidden = set.dataset.level !== lvl;
     get('node-add-adset').hidden = !c;
-    get('pattern-row').hidden = !get('auto-name').checked;
     get('adset-pattern-row').hidden = !get('auto-adset').checked;
     field('name').readOnly = Boolean(c?.auto);
     field('adsetName').readOnly = Boolean(s?.auto);
@@ -1414,15 +1411,6 @@ const metaPanel = (() => {
     removeCampaigns([...build.campaigns]);
   };
   // --- auto names ---------------------------------------------------------------------------------------------
-  get('auto-name').onchange = () => {
-    const c = selC();
-    if (!c) return;
-    commit();
-    c.auto = get('auto-name').checked;
-    rename(c);
-    field('name').value = c.data.name;
-    saveBuild(); renderTree(); showLevel(level());
-  };
   get('auto-adset').onchange = () => {
     const c = selC(), s = selS();
     if (!s) return;
@@ -1432,7 +1420,7 @@ const metaPanel = (() => {
     field('adsetName').value = s.data.adsetName;
     saveBuild(); renderTree(); showLevel(level());
   };
-  for (const [id, kind, input] of [['name-pattern', 'campaign', 'name'], ['adset-pattern', 'adset', 'adsetName']]) {
+  for (const [id, kind, input] of [['adset-pattern', 'adset', 'adsetName']]) {
     get(id).onchange = () => {
       patterns[kind] = get(id).value.trim() || (kind === 'campaign' ? '{app}_{geo}_{goal}_{date}' : '{geo}_{age}_{gender}');
       localStorage.setItem(PATTERN_KEY, JSON.stringify(patterns));
@@ -1753,7 +1741,6 @@ const metaPanel = (() => {
     commit();
     const c = blankCampaign();
     Object.assign(c.data, item.data.campaign || {});
-    c.auto = item.data.auto ?? c.auto;
     c.appName = item.data.appName || '';
     c.adsets = (item.data.adsets?.length ? item.data.adsets : [{}]).map(set => ({ id: uid(), auto: set.auto ?? true, data: { ...pick(defaults, [...ADSET_KEYS, ...BUDGET_KEYS]), ...(set.data || {}), thumbnailHash: '', creativeId: '' }, media: [] }));
     build.campaigns.push(c);
@@ -1894,7 +1881,7 @@ const metaPanel = (() => {
       sel = null;
       try {
         const saved = JSON.parse(localStorage.getItem(buildKey()) || 'null');
-        if (Array.isArray(saved?.campaigns)) { build.campaigns = saved.campaigns; sel = saved.sel && findC(saved.sel.c) ? saved.sel : null; }
+        if (Array.isArray(saved?.campaigns)) { build.campaigns = saved.campaigns; for (const c of build.campaigns) c.auto = false; sel = saved.sel && findC(saved.sel.c) ? saved.sel : null; }
       } catch {}
       try {
         const old = JSON.parse(localStorage.getItem('vionyx_campaign_queue_v1') || '[]').filter(d => ['draft', 'error'].includes(d.status) && d.form && d.input);

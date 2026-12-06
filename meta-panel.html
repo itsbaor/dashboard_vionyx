@@ -179,7 +179,7 @@
 .meta-card .mb-side .btn{min-height:32px;padding:4px 10px;font-size:12px}
 .mb-hint{margin:0;color:#8592a5;font-size:10.5px;font-weight:600}
 .mb-side-foot{display:flex;flex-wrap:wrap;gap:6px;border-top:1px solid #e7ecf4;padding-top:8px}
-.mb-tree{display:grid;gap:2px;user-select:none}
+.mb-tree{display:grid;grid-template-columns:minmax(0,1fr);gap:2px;user-select:none}
 .mb-node{display:flex;align-items:center;gap:6px;min-height:30px;padding:3px 6px;border-radius:8px;border:1px solid transparent;cursor:pointer;font-size:12px;color:#2e3f57}
 .mb-node:hover{background:#f0f3fb}
 .mb-node[aria-selected="true"]{background:#eef1ff;border-color:#b9c5ff}
@@ -189,7 +189,7 @@
 .mb-c{font-weight:600}.mb-s{margin-left:14px;font-weight:700}.mb-a{margin-left:30px;font-weight:600;color:#53627e}
 .mb-ico{flex:none;width:16px;text-align:center;color:#6175ea}
 .mb-toggle{flex:none;width:18px;height:18px;border:0;background:none;color:#8592a5;cursor:pointer;padding:0}
-.mb-acts{display:none;gap:2px}.mb-node:hover .mb-acts,.mb-node[aria-selected="true"] .mb-acts{display:flex}
+.mb-acts{display:none;flex:none;gap:2px}.mb-node:hover .mb-acts,.mb-node[aria-selected="true"] .mb-acts{display:flex}
 .mb-acts button{width:22px;height:22px;border:1px solid #e1e7f0;border-radius:6px;background:#fff;color:#53627e;font-size:11px;cursor:pointer;padding:0}
 .mb-acts button:hover{border-color:#b9c5ff;color:#3246c2}
 .mb-warn{color:#b42318;font-weight:600}.mb-ok{color:#168866}
@@ -351,7 +351,7 @@
             <fieldset data-level="campaign">
               <legend tabindex="-1">Campaign</legend>
               <div class="meta-grid">
-                <label class="meta-span"><span class="mb-name-head">Campaign name <span class="mb-auto"><input type="checkbox" id="meta-auto-name"> Auto-generate</span></span><input name="name" required maxlength="180"><span class="mb-pattern" id="meta-pattern-row" hidden>Pattern <input id="meta-name-pattern" spellcheck="false" aria-label="Campaign name pattern"> <small>{app} {geo} {goal} {account} {date} {n}</small></span></label>
+                <label class="meta-span">Campaign name<input name="name" required maxlength="180"></label>
                 <label class="meta-span">App in this ad account<select id="meta-app-pick" aria-describedby="meta-app-note"><option value="">Select an ad account first</option></select><span id="meta-app-note" class="meta-note">Pick an app to fill in the Meta App ID and Google Play URL. If it isn't listed, enter them manually below.</span></label>
                 <label>Meta App ID<input name="appId" inputmode="numeric" pattern="[0-9]{5,32}" required></label>
                 <label>Google Play URL<input name="storeUrl" type="url" required placeholder="https://play.google.com/store/apps/details?id=…"></label>
