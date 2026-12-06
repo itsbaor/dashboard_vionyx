@@ -206,7 +206,9 @@ const campaignsPanel = (() => {
   function filters() {
     const apps = [...new Set(rows.map(row => row.app).filter(Boolean))].sort();
     fillSelect(el('cmpApp'), apps.map(app => [app, app + (appName(app) ? ' · ' + appName(app) : '')]), 'All apps');
-    const owners = [...new Set([...uaRoster.map(r => r.owner), ...rows.map(row => row.owner)].filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    // A UA's list holds only their own campaigns, so only the owners in it are offered.
+    const ua = typeof sessionUser !== 'undefined' && sessionUser?.role === 'ua';
+    const owners = [...new Set([...(ua ? [] : uaRoster.map(r => r.owner)), ...rows.map(row => row.owner)].filter(Boolean))].sort((a, b) => a.localeCompare(b));
     fillSelect(el('cmpOwner'), owners.map(owner => [owner, owner]), 'All UAs');
     const nets = [...new Set(rows.map(row => row.network))].sort((a, b) => (b === 'Meta') - (a === 'Meta') || a.localeCompare(b));
     fillSelect(el('cmpNet'), nets.map(net => [net, net]), 'All networks');

@@ -1178,8 +1178,11 @@ async function metaRoute(request, env, user) {
       return json({ rows: await metaPageTag(env, await metaTokenPages(token, refresh)), next: '' });
     }
     if (path === 'overview' && method === 'GET') {
+      const scope = await userScope(env, user);
       const overview = await metaOverviewAll(env, session, url.searchParams);
-      return json({ ...overview, rows: await metaCreators(env, overview.rows || []) });
+      const rows = await metaCreators(env, overview.rows || []);
+      // A UA sees the campaigns of their own apps (app code in the name) and the ones they created themselves.
+      return json({ ...overview, rows: scope ? rows.filter(row => scope.has(metaCampaignAppCode(row.name) || '') || row.created_by_user === user.email) : rows });
     }
     if (path === 'locales' && method === 'GET') {
       const rows = await metaCached('locales', 86400000, async () => {

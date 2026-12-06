@@ -135,6 +135,11 @@ async function metaLog(env, user, entry) {
   } catch {}
 }
 
+// The admin and member sign-ins are shared by the team (UAs used them before they had their own accounts), so
+// campaigns made with them belong to nobody in particular and stay open to everyone, like campaigns made elsewhere.
+const sharedLogin = (env, username) => [env.DASHBOARD_ADMIN_EMAIL, env.DASHBOARD_MEMBER_EMAIL]
+  .some(email => email && String(email).toLowerCase() === String(username || '').toLowerCase());
+
 async function metaCreators(env, rows) {
   const ids = rows.map(row => row.id).filter(id => /^\d{5,32}$/.test(String(id || '')));
   if (!env.DB || !ids.length) return rows;
@@ -143,14 +148,18 @@ async function metaCreators(env, rows) {
       `SELECT a.campaign_id, a.username, u.name FROM meta_activity a LEFT JOIN dashboard_users u ON u.username = a.username
        WHERE a.action = 'create' AND a.campaign_id IN (${ids.map(() => '?').join(',')})`, ...ids);
     const creators = new Map(found.map(row => [row.campaign_id, row]));
-    return rows.map(row => creators.has(row.id) ? { ...row, created_by: creators.get(row.id).name || creators.get(row.id).username, created_by_user: creators.get(row.id).username } : row);
+    return rows.map(row => {
+      const creator = creators.get(row.id);
+      if (!creator) return row;
+      return { ...row, created_by: creator.name || creator.username, ...(!sharedLogin(env, creator.username) && { created_by_user: creator.username }) };
+    });
   } catch {
     return rows;
   }
 }
 
-// Campaigns created from this dashboard (by a job or the create form) belong to their creator: only that user
-// or an admin may change them. Campaigns made elsewhere (Ads Manager) stay open to everyone.
+// Campaigns created from this dashboard (by a job or the create form) with a UA's own account belong to that UA:
+// only they or an admin may change them. Campaigns made elsewhere (Ads Manager) or with a shared sign-in stay open.
 async function metaCampaignGuard(env, user, campaignId) {
   if (!env.DB || !user || user.role === 'admin' || !/^\d{5,32}$/.test(String(campaignId || ''))) return;
   let row = null;
@@ -158,7 +167,79 @@ async function metaCampaignGuard(env, user, campaignId) {
     [row] = await userRows(env, `SELECT a.username, u.name FROM meta_activity a LEFT JOIN dashboard_users u ON u.username = a.username
       WHERE a.action = 'create' AND a.campaign_id = ? ORDER BY a.created_at LIMIT 1`, String(campaignId));
   } catch {}
-  if (row && row.username !== user.email) throw metaError(`Only ${row.name || row.username}, who created this campaign, or an admin can change it.`, 403);
+  if (row && row.username !== user.email && !sharedLogin(env, row.username)) {
+    throw metaError(`Only ${row.name || row.username}, who created this campaign, or an admin can change it.`, 403);
+  }
+}
+
+// Which apps each UA runs: the roster sheet's Username column (one or more dashboard usernames per app).
+// A UA sees only those apps in UA Tracking and Campaigns; admins and the member sign-in see every app.
+const ROSTER_SCOPE_TTL = 300000;
+let rosterScopeCache = null, rosterScopePending = null;
+const appKey = value => {
+  const text = String(value ?? '').trim().toUpperCase();
+  const match = text.match(/^V0*(\d{1,4})$/);
+  return match ? 'V' + match[1].padStart(3, '0') : text;
+};
+
+function csvRows(text) {
+  const rows = [];
+  let row = [], field = '', quoted = false;
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (quoted) {
+      if (char !== '"') field += char;
+      else if (text[index + 1] === '"') { field += '"'; index++; }
+      else quoted = false;
+    } else if (char === '"') quoted = true;
+    else if (char === ',') { row.push(field); field = ''; }
+    else if (char === '\n' || char === '\r') {
+      if (char === '\r' && text[index + 1] === '\n') index++;
+      row.push(field); rows.push(row); row = []; field = '';
+    } else field += char;
+  }
+  if (field || row.length) { row.push(field); rows.push(row); }
+  return rows;
+}
+
+async function rosterScopes() {
+  if (rosterScopeCache && Date.now() - rosterScopeCache.at < ROSTER_SCOPE_TTL) return rosterScopeCache.scopes;
+  rosterScopePending ||= (async () => {
+    await null; // the pending promise is set before any of this runs, so `finally` can clear it
+    try {
+      const response = await fetch(UA_ROSTER_URL, { headers: { accept: 'text/csv' }, signal: AbortSignal.timeout(15000) });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const [head = [], ...rows] = csvRows(await response.text());
+      const column = name => head.findIndex(cell => cell.trim().toLowerCase() === name);
+      const code = column('mã app'), users = column('username');
+      if (code < 0 || users < 0) throw new Error('The roster has no "Mã App" or "Username" column.');
+      const scopes = new Map();
+      for (const row of rows) {
+        const app = appKey(row[code]);
+        if (!app) continue;
+        for (const name of String(row[users] || '').split(/[,;\s]+/)) {
+          const username = name.trim().toLowerCase();
+          if (username) (scopes.get(username) || scopes.set(username, new Set()).get(username)).add(app);
+        }
+      }
+      rosterScopeCache = { at: Date.now(), scopes };
+    } catch (error) {
+      console.warn('UA roster read failed', String(error?.message || error).slice(0, 200));
+      if (!rosterScopeCache) throw Object.assign(new Error("Couldn't read which apps are yours from the UA roster sheet. Try again in a minute."), { status: 503, roster: true });
+      // Keep the last list and ask again in a minute.
+      rosterScopeCache.at = Date.now() - ROSTER_SCOPE_TTL + 60000;
+    } finally {
+      rosterScopePending = null;
+    }
+    return rosterScopeCache.scopes;
+  })();
+  return rosterScopePending;
+}
+
+// null = every app (admin, member); otherwise the set of app codes (V004…) this UA runs.
+async function userScope(env, user) {
+  if (!user || user.role !== 'ua') return null;
+  return (await rosterScopes()).get(String(user.email).toLowerCase()) || new Set();
 }
 
 // Pages an admin gave to one user: only that user (or an admin) may advertise with them, so nobody runs ads on

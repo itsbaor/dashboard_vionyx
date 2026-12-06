@@ -12,9 +12,15 @@ const idByEdge = { campaigns: '100002', adsets: '100003', adcreatives: '100004',
 
 globalThis.fetch = async (resource, options = {}) => {
   const url = new URL(resource);
+  if (url.hostname === 'docs.google.com') return new Response(['Mã App,Tên App,UA,Username', 'V004,Drama,Sophie,sophia', 'V009,Nine,Đức Anh,ducanh'].join('\n'));
   assert.equal(url.hostname, 'graph.facebook.com');
   assert.equal(options.headers.authorization, 'Bearer ' + teamToken);
   const path = url.pathname.replace(/^\/v\d+\.\d+\//, '');
+  if (options.method === 'POST' && path === '') {
+    // Graph batch (campaigns overview): every campaign in the fixture account.
+    const batch = JSON.parse(Object.fromEntries(options.body).batch);
+    return Response.json(batch.map(() => ({ code: 200, body: JSON.stringify({ data: [...entities.values()].filter(item => item.objective).map(item => ({ ...item, adsets: { data: [] } })) }) })));
+  }
   if (options.method === 'POST') {
     const body = Object.fromEntries(options.body);
     const edge = path.split('/')[1];
@@ -130,6 +136,22 @@ assert.deepEqual(filtered.rows.map(row => row.action), ['create']);
 const own = await call('/api/meta/update', { cookies: ua, data: { ...turnOn(), status: 'PAUSED' } });
 assert.equal(own.status, 200);
 assert.equal(entities.get('100002').status, 'PAUSED');
+// Campaigns made from the shared admin/member sign-ins (before UAs had their own accounts) stay open to every UA.
+entities.set('100009', { id: '100009', name: 'V004 | via', objective: 'OUTCOME_APP_PROMOTION', status: 'PAUSED', effective_status: 'PAUSED', account_id: '100001' });
+db.raw.prepare('INSERT INTO meta_activity (created_at, username, action, account_id, object_type, object_id, campaign_id, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+  .run(Date.now(), env.DASHBOARD_ADMIN_EMAIL, 'create', account, 'campaign', '100009', '100009', '{}');
+const shared = (await (await call('/api/meta/campaigns?account=' + account, { cookies: ua })).json()).rows.find(row => row.id === '100009');
+assert.ok(shared.created_by);
+assert.equal(shared.created_by_user, undefined);
+const sharedOn = await call('/api/meta/update', { cookies: ua, data: { ...turnOn(), id: '100009' } });
+assert.equal(sharedOn.status, 200);
+assert.equal(entities.get('100009').status, 'ACTIVE');
+// Campaigns tab: a UA's overview lists only campaigns of their apps (roster Username column) or ones they made.
+entities.set('100010', { id: '100010', name: 'V009 | US | via', objective: 'OUTCOME_APP_PROMOTION', status: 'PAUSED', effective_status: 'PAUSED', account_id: '100001' });
+const overviewIds = async cookies => (await (await call('/api/meta/overview?fresh=1', { cookies })).json()).rows.map(row => row.id).sort();
+assert.deepEqual(await overviewIds(admin), ['100002', '100009', '100010']);
+assert.deepEqual(await overviewIds(member), ['100002', '100009', '100010']);
+assert.deepEqual(await overviewIds(ua), ['100002', '100010']);
 
 // Pages: an admin gives a Page to one UA; nobody else (but admins) can advertise with it. Unassigned Pages stay open.
 const lan = await (await call('/api/users', { cookies: admin, data: { action: 'create', username: 'lan', name: 'Lan' } })).json();
@@ -190,4 +212,4 @@ assert.match(html, /id="users-create"/);
 assert.match(html, /const usersPanel = /);
 assert.match(html, /id="passwordDialog"/);
 assert.match(html, /id="users-pages-rows"/);
-console.log('UA accounts: create, login, lock, reset, own password, Page assignment, campaign owner lock and Meta activity log passed.');
+console.log('UA accounts: create, login, lock, reset, own password, Page assignment, campaign owner lock (shared sign-ins open), per-UA campaigns overview and Meta activity log passed.');
