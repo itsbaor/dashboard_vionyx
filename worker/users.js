@@ -211,18 +211,22 @@ async function rosterScopes() {
       if (!response.ok) throw new Error('HTTP ' + response.status);
       const [head = [], ...rows] = csvRows(await response.text());
       const column = name => head.findIndex(cell => cell.trim().toLowerCase() === name);
-      const code = column('mã app'), users = column('username');
+      const code = column('mã app'), users = column('username'), link = column('link app');
       if (code < 0 || users < 0) throw new Error('The roster has no "Mã App" or "Username" column.');
-      const scopes = new Map();
+      const scopes = new Map(), packages = new Map();
       for (const row of rows) {
         const app = appKey(row[code]);
         if (!app) continue;
+        const store = String(row[link] || '').trim();
+        let packageName = /^[a-z][\w]*(\.[a-z][\w]*)+$/i.test(store) ? store : '';
+        try { packageName ||= new URL(store).searchParams.get('id') || ''; } catch {}
+        if (packageName && !packages.has(packageName)) packages.set(packageName, app);
         for (const name of String(row[users] || '').split(/[,;\s]+/)) {
           const username = name.trim().toLowerCase();
           if (username) (scopes.get(username) || scopes.set(username, new Set()).get(username)).add(app);
         }
       }
-      rosterScopeCache = { at: Date.now(), scopes };
+      rosterScopeCache = { at: Date.now(), scopes, packages };
     } catch (error) {
       console.warn('UA roster read failed', String(error?.message || error).slice(0, 200));
       if (!rosterScopeCache) throw Object.assign(new Error("Couldn't read which apps are yours from the UA roster sheet. Try again in a minute."), { status: 503, roster: true });
@@ -240,6 +244,12 @@ async function rosterScopes() {
 async function userScope(env, user) {
   if (!user || user.role !== 'ua') return null;
   return (await rosterScopes()).get(String(user.email).toLowerCase()) || new Set();
+}
+// The app a Meta campaign belongs to: the Play Store package it promotes, looked up in the roster's "Link APP"
+// column (read by userScope first), else the app code in its name.
+function campaignAppCode(row) {
+  const packageName = String(row?.app_package || '');
+  return (packageName && rosterScopeCache?.packages?.get(packageName)) || metaCampaignAppCode(row?.name) || '';
 }
 
 // Pages an admin gave to one user: only that user (or an admin) may advertise with them, so nobody runs ads on

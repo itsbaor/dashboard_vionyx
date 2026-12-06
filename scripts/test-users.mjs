@@ -12,14 +12,14 @@ const idByEdge = { campaigns: '100002', adsets: '100003', adcreatives: '100004',
 
 globalThis.fetch = async (resource, options = {}) => {
   const url = new URL(resource);
-  if (url.hostname === 'docs.google.com') return new Response(['Mã App,Tên App,UA,Username', 'V004,Drama,Sophie,sophia', 'V009,Nine,Đức Anh,ducanh'].join('\n'));
+  if (url.hostname === 'docs.google.com') return new Response(['Mã App,Tên App,Link APP,UA,Username', 'V004,Drama,https://play.google.com/store/apps/details?id=com.example.drama,Sophie,sophia', 'V009,Nine,https://play.google.com/store/apps/details?id=com.example.nine&hl=en,Đức Anh,ducanh'].join('\n'));
   assert.equal(url.hostname, 'graph.facebook.com');
   assert.equal(options.headers.authorization, 'Bearer ' + teamToken);
   const path = url.pathname.replace(/^\/v\d+\.\d+\//, '');
   if (options.method === 'POST' && path === '') {
     // Graph batch (campaigns overview): every campaign in the fixture account.
     const batch = JSON.parse(Object.fromEntries(options.body).batch);
-    return Response.json(batch.map(() => ({ code: 200, body: JSON.stringify({ data: [...entities.values()].filter(item => item.objective).map(item => ({ ...item, adsets: { data: [] } })) }) })));
+    return Response.json(batch.map(() => ({ code: 200, body: JSON.stringify({ data: [...entities.values()].filter(item => item.objective).map(item => ({ ...item, adsets: item.adsets || { data: [] } })) }) })));
   }
   if (options.method === 'POST') {
     const body = Object.fromEntries(options.body);
@@ -137,7 +137,8 @@ const own = await call('/api/meta/update', { cookies: ua, data: { ...turnOn(), s
 assert.equal(own.status, 200);
 assert.equal(entities.get('100002').status, 'PAUSED');
 // Campaigns made from the shared admin/member sign-ins (before UAs had their own accounts) stay open to every UA.
-entities.set('100009', { id: '100009', name: 'V009 | via', objective: 'OUTCOME_APP_PROMOTION', status: 'PAUSED', effective_status: 'PAUSED', account_id: '100001' });
+// The app is read from what the campaign promotes (ad sets, or the campaign itself), matched to the roster's Link APP.
+entities.set('100009', { id: '100009', name: 'Via camp, no app code', adsets: { data: [{ promoted_object: { application_id: '1', object_store_url: 'http://play.google.com/store/apps/details?id=com.example.nine' } }] }, objective: 'OUTCOME_APP_PROMOTION', status: 'PAUSED', effective_status: 'PAUSED', account_id: '100001' });
 db.raw.prepare('INSERT INTO meta_activity (created_at, username, action, account_id, object_type, object_id, campaign_id, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
   .run(Date.now(), env.DASHBOARD_ADMIN_EMAIL, 'create', account, 'campaign', '100009', '100009', '{}');
 const shared = (await (await call('/api/meta/campaigns?account=' + account, { cookies: ua })).json()).rows.find(row => row.id === '100009');
@@ -147,7 +148,7 @@ const sharedOn = await call('/api/meta/update', { cookies: ua, data: { ...turnOn
 assert.equal(sharedOn.status, 200);
 assert.equal(entities.get('100009').status, 'ACTIVE');
 // Campaigns tab: a UA's overview lists only campaigns of their apps (roster Username column) or ones they made.
-entities.set('100010', { id: '100010', name: 'V004 | US | via', objective: 'OUTCOME_APP_PROMOTION', status: 'PAUSED', effective_status: 'PAUSED', account_id: '100001' });
+entities.set('100010', { id: '100010', name: 'V009 | named for V009, promotes V004', promoted_object: { object_store_url: 'https://play.google.com/store/apps/details?id=com.example.drama' }, objective: 'OUTCOME_APP_PROMOTION', status: 'PAUSED', effective_status: 'PAUSED', account_id: '100001' });
 const overviewIds = async cookies => (await (await call('/api/meta/overview?fresh=1', { cookies })).json()).rows.map(row => row.id).sort();
 assert.deepEqual(await overviewIds(admin), ['100002', '100009', '100010']);
 assert.deepEqual(await overviewIds(member), ['100002', '100009', '100010']);

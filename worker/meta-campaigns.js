@@ -642,8 +642,19 @@ async function metaPool(items, limit, fn) {
 // Accounts are listed once (30 min). Live campaigns come from each account's /campaigns edge through Graph batch
 // requests (50 per call), which count against each ad account's own limit rather than the app's hourly limit.
 const META_LIVE_STATUSES = ['ACTIVE', 'IN_PROCESS', 'WITH_ISSUES'];
-const META_OVERVIEW_FIELDS = 'id,name,status,effective_status,daily_budget,lifetime_budget,bid_strategy,account_id,created_time,'
-  + 'adsets.limit(25){id,name,status,effective_status,daily_budget,lifetime_budget,bid_strategy,bid_amount}';
+const META_OVERVIEW_FIELDS = 'id,name,status,effective_status,daily_budget,lifetime_budget,bid_strategy,account_id,created_time,promoted_object,'
+  + 'adsets.limit(25){id,name,status,effective_status,daily_budget,lifetime_budget,bid_strategy,bid_amount,promoted_object}';
+// Enough of a campaign to tell which app it promotes (see metaPromotedPackage).
+const META_APP_FIELDS = 'id,name,account_id,promoted_object,adsets.limit(5){promoted_object}';
+// The Play Store package a campaign promotes: Meta keeps it on the ad sets (on the campaign itself for Advantage+ app campaigns).
+function metaPromotedPackage(item) {
+  for (const object of [item?.promoted_object, ...(item?.adsets?.data || []).map(set => set?.promoted_object)]) {
+    let packageName = '';
+    try { packageName = new URL(object?.object_store_url || '').searchParams.get('id') || ''; } catch {}
+    if (META_PACKAGE.test(packageName)) return packageName;
+  }
+  return '';
+}
 const metaOverviewCache = new Map(), metaNoAccess = new Map();
 async function metaKeyed(token, prefix) {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('vionyx-' + prefix + ':' + token)));
@@ -723,7 +734,7 @@ function metaOverviewRow(item, account) {
   return {
     id: String(item.id), name: item.name || '', status: item.status || '', effective_status: item.effective_status || '',
     daily_budget: item.daily_budget || '', lifetime_budget: item.lifetime_budget || '', bid_strategy: item.bid_strategy || '',
-    created_time: item.created_time || '', account: account.id, account_name: account.name || account.id, currency: account.currency || 'USD',
+    created_time: item.created_time || '', app_package: metaPromotedPackage(item), account: account.id, account_name: account.name || account.id, currency: account.currency || 'USD',
     adsets: (item.adsets?.data || []).map(set => ({
       id: String(set.id), name: set.name || '', status: set.status || '', effective_status: set.effective_status || '',
       daily_budget: set.daily_budget || '', lifetime_budget: set.lifetime_budget || '', bid_strategy: set.bid_strategy || '', bid_amount: set.bid_amount || ''
@@ -1181,8 +1192,8 @@ async function metaRoute(request, env, user) {
       const scope = await userScope(env, user);
       const overview = await metaOverviewAll(env, session, url.searchParams);
       const rows = await metaCreators(env, overview.rows || []);
-      // A UA sees the campaigns of their own apps (app code in the name) and the ones they created themselves.
-      return json({ ...overview, rows: scope ? rows.filter(row => scope.has(metaCampaignAppCode(row.name) || '') || row.created_by_user === user.email) : rows });
+      // A UA sees the campaigns of their own apps (the app they promote, else the app code in the name) and the ones they created.
+      return json({ ...overview, rows: scope ? rows.filter(row => scope.has(campaignAppCode(row)) || row.created_by_user === user.email) : rows });
     }
     if (path === 'locales' && method === 'GET') {
       const rows = await metaCached('locales', 86400000, async () => {
@@ -1198,15 +1209,21 @@ async function metaRoute(request, env, user) {
     const routed = token === session.token ? session : { ...session, token };
     // A UA reaches only the campaigns of their own apps (app code in the name) or the ones they created.
     const scope = ['campaigns', 'source', 'children', 'update'].includes(path) ? await userScope(env, user) : null;
-    const mine = row => !scope || scope.has(metaCampaignAppCode(row.name) || '') || row.created_by_user === user.email;
-    const scopeGuard = async (id, name) => {
-      if (!scope || mine({ name }) || mine((await metaCreators(env, [{ id: String(id), name }]))[0] || {})) return;
+    const mine = row => !scope || scope.has(campaignAppCode(row)) || row.created_by_user === user.email;
+    // A campaign by ID: its app (and name) read from Meta unless already at hand, then checked against the UA's apps.
+    const scopeGuard = async (id, campaign = null) => {
+      if (!scope) return;
+      campaign ||= await metaGraph(token, id, { params: { fields: META_APP_FIELDS } });
+      if (campaign.account_id && 'act_' + campaign.account_id !== account) throw metaError('This item belongs to another account.', 403);
+      const row = { id: String(id), name: campaign.name || '', app_package: metaPromotedPackage(campaign) };
+      if (mine(row) || mine((await metaCreators(env, [row]))[0] || {})) return;
       throw metaError('This campaign belongs to an app that is not yours.', 403);
     };
     if (method === 'GET') {
       if (path === 'campaigns') {
-        const page = await metaEdge(token, account + '/campaigns', META_FIELDS.campaign, after);
-        return json({ ...page, rows: (await metaCreators(env, page.rows)).filter(mine) });
+        const page = await metaEdge(token, account + '/campaigns', META_FIELDS.campaign + (scope ? ',promoted_object,adsets.limit(5){promoted_object}' : ''), after);
+        const rows = scope ? page.rows.map(({ promoted_object, adsets, ...row }) => ({ ...row, app_package: metaPromotedPackage({ promoted_object, adsets }) })) : page.rows;
+        return json({ ...page, rows: (await metaCreators(env, rows)).filter(mine) });
       }
       if (path === 'apps') {
         const page = await metaEdge(token, account + '/advertisable_applications', 'id,name,object_store_urls', after);
@@ -1229,17 +1246,14 @@ async function metaRoute(request, env, user) {
       }
       if (path === 'source') {
         const source = await metaSource(token, account, url.searchParams.get('id'));
-        await scopeGuard(source.campaign.id, source.campaign.name);
+        await scopeGuard(source.campaign.id);
         return json(source);
       }
       if (path === 'children') {
         const type = url.searchParams.get('type');
         if (!['campaign', 'adset'].includes(type)) throw metaError('Invalid item type.');
         const entity = await metaEntity(token, account, url.searchParams.get('id'), type);
-        if (scope) {
-          const campaign = type === 'campaign' ? entity : await metaEntity(token, account, entity.campaign_id, 'campaign');
-          await scopeGuard(campaign.id, campaign.name);
-        }
+        await scopeGuard(type === 'campaign' ? entity.id : entity.campaign_id);
         const child = type === 'campaign' ? 'adset' : 'ad';
         return json({ entity, ...await metaEdge(token, entity.id + (child === 'adset' ? '/adsets' : '/ads'), META_FIELDS[child], after) });
       }
@@ -1264,7 +1278,7 @@ async function metaRoute(request, env, user) {
       return json(await metaRunOnce(session, input.requestId, async () => {
         const outcome = await metaUpdate(routed, account, input, async campaignId => {
           await metaCampaignGuard(env, user, campaignId);
-          if (scope) await scopeGuard(campaignId, (await metaEntity(token, account, campaignId, 'campaign')).name);
+          await scopeGuard(campaignId);
         });
         await metaOverviewForget(token);
         await metaLog(env, user, {
