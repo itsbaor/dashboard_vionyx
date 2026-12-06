@@ -1548,10 +1548,6 @@
 "vi": "trước: $1"
 },
 {
-"re": "^Not counted: (\\S+) Meta spend from (\\d+) campaigns? with no app code in the name \\(other ads in shared ad accounts\\) · view list$",
-"vi": "Chưa tính: $1 chi phí Meta từ $2 camp không có mã app trong tên (quảng cáo khác trong ad account dùng chung) · xem danh sách"
-},
-{
 "re": "^(\\d+)/(\\d+) apps?$",
 "vi": "$1/$2 app"
 },
@@ -2706,5 +2702,37 @@
 {
 "re": "^(.+) · Mine only$",
 "vi": "$1 · Chỉ của tôi"
+},
+{
+"en": "UA profit/loss · AdMob revenue minus ad spend for apps with data in the selected period.",
+"vi": "Lãi/lỗ theo UA · doanh thu AdMob trừ chi phí quảng cáo của các app có dữ liệu trong kỳ chọn."
+},
+{
+"en": "Profit/loss by UA and app · AdMob revenue minus ad spend (Meta from Meta, other networks from Adjust).",
+"vi": "Lãi/lỗ theo UA và app · doanh thu AdMob trừ chi phí quảng cáo (Meta lấy từ Meta, network khác lấy từ Adjust)."
+},
+{
+"en": "Ad spend",
+"vi": "Chi phí quảng cáo"
+},
+{
+"en": "AdMob revenue · ad spend · shown for ranges of 2 days or more",
+"vi": "Doanh thu AdMob · chi phí quảng cáo · hiện khi chọn từ 2 ngày trở lên"
+},
+{
+"en": "AdMob revenue minus ad spend for each UA's apps that have spend data in the selected period. Apps without spend data are left out of the P&L.",
+"vi": "Doanh thu AdMob trừ chi phí quảng cáo của các app thuộc mỗi UA có chi phí trong kỳ chọn. App không có chi phí không tính vào P&L."
+},
+{
+"en": "AdMob revenue and ad spend by app ID",
+"vi": "Doanh thu AdMob và chi phí quảng cáo theo app ID"
+},
+{
+"en": "Profit/loss is calculated only when the app has both AdMob revenue and ad spend.",
+"vi": "Lãi/lỗ chỉ tính khi app có cả doanh thu AdMob và chi phí quảng cáo."
+},
+{
+"re": "^Left out of cost: (\\S+) from (\\d+) Meta campaigns? with no app code in the name · view list$",
+"vi": "Không tính vào chi phí: $1 từ $2 camp Meta không có mã app trong tên · xem danh sách"
 }
 ]
