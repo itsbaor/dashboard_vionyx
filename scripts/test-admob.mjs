@@ -26,6 +26,12 @@ globalThis.fetch = async (resource, options = {}) => {
   const url = String(resource);
   if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'fixture-access', expires_in: 3600 });
   if (url === 'https://admob.googleapis.com/v1/accounts') return Response.json({ account: [{ name: 'accounts/pub-1' }] });
+  if (url.startsWith('https://admob.googleapis.com/v1/accounts/pub-1/apps?')) return Response.json({ apps: [
+    { appId: 'ca-app-pub-1~11', linkedAppInfo: { appStoreId: 'com.example.money' } }, { appId: 'ca-app-pub-1~22', linkedAppInfo: { appStoreId: 'com.example.other' } },
+    { appId: 'ca-app-pub-1~33', linkedAppInfo: { appStoreId: 'Com.Example.Second' } }] });
+  if (url.startsWith('https://docs.google.com/')) return new Response(['Mã App,Tên App,Link APP,UA,Username',
+    'V001,Money,https://play.google.com/store/apps/details?id=com.example.money,Sophie,sophia', 'V002,Other,https://play.google.com/store/apps/details?id=com.example.other,Lan,lan',
+    'V003,Second,https://play.google.com/store/apps/details?id=com.example.second,Sophie,sophia'].join('\n'));
   if (url.endsWith('/mediationReport:generate')) {
     const spec = JSON.parse(options.body).reportSpec;
     specs.push(spec);
@@ -59,4 +65,22 @@ assert.equal(specs.length, 2);
 const html = await (await call('/')).text();
 assert.match(html, /id="admobFilters"/);
 assert.match(html, /id="admobDrawer"/);
-console.log('AdMob report: dimension filters, value IDs next to labels, filter validation passed.');
+// A UA's AdMob report holds their own apps only: roster Username -> app code -> Link APP package -> AdMob app.
+const signIn = async (email, password) => (await worker.fetch(new Request(origin + '/api/auth/login', { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ email, password }) }), env)).headers.get('set-cookie').split(';')[0];
+const create = async username => (await (await worker.fetch(new Request(origin + '/api/users', { method: 'POST', headers: { origin, cookie: cookies, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'create', username, name: username }) }), env)).json()).password;
+const sophia = await signIn('sophia', await create('sophia')), nobody = await signIn('nam', await create('nam'));
+const mine = await call('/api/admob/mediation?period=today&dimensions=APP&metrics=IMPRESSIONS', sophia);
+assert.equal(mine.status, 200);
+assert.deepEqual(specs.at(-1).dimensionFilters, [{ dimension: 'APP', matchesAny: { values: ['ca-app-pub-1~11', 'ca-app-pub-1~33'] } }]);
+const narrowed = encodeURIComponent(JSON.stringify({ APP: ['ca-app-pub-1~33', 'ca-app-pub-1~22'] }));
+await call('/api/admob/mediation?period=today&dimensions=APP&metrics=IMPRESSIONS&filters=' + narrowed, sophia);
+assert.deepEqual(specs.at(-1).dimensionFilters, [{ dimension: 'APP', matchesAny: { values: ['ca-app-pub-1~33'] } }]);
+const before = specs.length;
+const other = encodeURIComponent(JSON.stringify({ APP: ['ca-app-pub-1~22'] }));
+assert.deepEqual((await (await call('/api/admob/mediation?period=today&dimensions=APP&metrics=IMPRESSIONS&filters=' + other, sophia)).json()).rows, []);
+assert.deepEqual((await (await call('/api/admob/mediation?period=today&dimensions=APP&metrics=IMPRESSIONS', nobody)).json()).rows, []);
+assert.equal(specs.length, before, 'no AdMob report is asked for apps that are not the UA own');
+await call('/api/admob/mediation?period=today&dimensions=APP&metrics=IMPRESSIONS', cookies);
+assert.equal('dimensionFilters' in specs.at(-1), false, 'admins get every app');
+assert.equal((await call('/api/admob/mediation?period=7&dimensions=APP&metrics=IMPRESSIONS', sophia)).status, 403);
+console.log('AdMob report: dimension filters, value IDs next to labels, filter validation, per-UA apps passed.');
