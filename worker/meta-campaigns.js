@@ -7,14 +7,7 @@ const META_AGE = 28800;
 // it is remembered for the life of the worker and sent unsigned, so it keeps working.
 let metaAppSecret = '';
 const metaProofs = new Map(), metaForeign = new Set();
-function metaUseSecret(env) { metaAppSecret = String(env?.META_APP_SECRET || '').trim(); }
-// One token for every Business Manager: META_TOKEN, when set, stands in for META_MANAGE_TOKEN, META_SPEND_TOKEN and
-// META_EXTRA_TOKENS. Those stay as they are, so deleting META_TOKEN goes back to them.
-function metaSingleToken(env) {
-  const token = String(env?.META_TOKEN || '').trim();
-  return token ? { ...env, META_MANAGE_TOKEN: token, META_SPEND_TOKEN: token, META_EXTRA_TOKENS: '' } : env;
-}
-async function metaProof(token) {
+function metaUseSecret(env) { metaAppSecret = String(env?.META_APP_SECRET || '').trim(); }async function metaProof(token) {
   if (!metaAppSecret || !token || metaForeign.has(token)) return '';
   const cached = metaProofs.get(token);
   if (cached?.secret === metaAppSecret) return cached.proof;
@@ -43,8 +36,8 @@ async function metaFetch(token, url, init) {
 // Labels only: no token or secret ever leaves the worker.
 async function metaSecretCheck(env) {
   metaUseSecret(env);
-  const tokens = (env.META_TOKEN ? [['META_TOKEN', env.META_MANAGE_TOKEN]] : [['META_MANAGE_TOKEN', env.META_MANAGE_TOKEN], ['META_SPEND_TOKEN', env.META_SPEND_TOKEN],
-    ...metaExtraTokens(env).map((token, index) => ['META_EXTRA_TOKENS #' + (index + 1), token])]).filter(([, token]) => token);
+  const tokens = [['META_MANAGE_TOKEN', env.META_MANAGE_TOKEN], ['META_SPEND_TOKEN', env.META_SPEND_TOKEN],
+    ...metaExtraTokens(env).map((token, index) => ['META_EXTRA_TOKENS #' + (index + 1), token])].filter(([, token]) => token);
   const seen = new Map(), rows = [];
   for (const [name, token] of tokens) {
     if (seen.has(token)) { rows.push({ name, result: 'same token as ' + seen.get(token) }); continue; }
