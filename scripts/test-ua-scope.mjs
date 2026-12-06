@@ -77,13 +77,36 @@ for (const username of ['sophia', 'phuong', 'lan']) {
 }
 
 const DAY = 'period=custom&start=2026-11-20&end=2026-11-20&utc_offset=%2B07:00';
-const report = async cookie => (await (await call('/api/ua?' + DAY, cookie)).json()).adjust;
+const TODAY = 'period=today&utc_offset=%2B07:00';
+const report = async (cookie, query = DAY) => (await (await call('/api/ua?' + query, cookie)).json()).adjust;
 const apps = data => data.apps.map(item => item.app).sort();
 
 // Admin and the member sign-in see every app.
 assert.deepEqual(apps(await report(admin)), ['V004', 'V018', 'V019', 'V020']);
-assert.deepEqual(apps(await report(member)), ['V004', 'V018', 'V019', 'V020']);
+assert.deepEqual(apps(await report(member, TODAY)), ['V004', 'V018', 'V019', 'V020']);
 assert.equal((await report(admin)).scope, undefined);
+
+// Long periods: admins only where the numbers cover every app. The team sign-in gets today and yesterday (and one
+// single day before, for the comparison) everywhere; a UA too in Overview and AdMob, but every period in UA Tracking.
+const day = back => new Date(Date.now() + 7 * 3600000 - back * 86400000).toISOString().slice(0, 10);
+const single = back => `period=custom&start=${day(back)}&end=${day(back)}&utc_offset=%2B07:00`;
+const status = async (path, cookie) => (await call(path, cookie)).status;
+for (const path of ['/api/data', '/api/ua', '/api/ua-geo']) {
+  for (const query of ['period=7', 'period=30', DAY, single(3), `period=custom&start=${day(2)}&end=${day(1)}`]) {
+    assert.equal(await status(`${path}?${query}`, member), 403, `${path} ${query}`);
+    assert.equal(await status(`${path}?${query}`, admin), 200, `${path} ${query}`);
+  }
+  for (const query of [TODAY, 'period=yesterday', single(2)]) assert.equal(await status(`${path}?${query}`, member), 200, `${path} ${query}`);
+}
+assert.equal(await status('/api/ua-date?date=' + day(5), member), 403);
+assert.equal(await status('/api/ua-geo?date=' + day(1), member), 200);
+assert.equal(await status('/api/admob/mediation?period=30&metrics=ESTIMATED_EARNINGS', member), 403);
+assert.equal(await status('/api/admob/mediation?period=30&metrics=ESTIMATED_EARNINGS', ua.sophia), 403);
+assert.equal(await status('/api/data?period=7', ua.sophia), 403);
+assert.equal(await status('/api/data?period=yesterday', ua.sophia), 200);
+assert.equal(await status('/api/ua?period=30', ua.sophia), 200);
+assert.equal(await status('/api/ua-geo?period=7', ua.sophia), 200);
+assert.match((await (await call('/api/data?period=30', member)).json()).error, /today and yesterday only/);
 
 // A UA: only their apps, totals rebuilt from them, campaigns of other apps gone.
 const sophia = await report(ua.sophia);
@@ -133,6 +156,7 @@ const uaKeys = [...store.keys()].filter(key => key.includes('/api/ua?'));
 assert.equal(uaKeys.length, 2, 'the UA report is cached per set of apps');
 assert.ok(uaKeys.some(key => key.includes('_scope=V004.V019')));
 assert.deepEqual(apps(await report(ua.sophia)), ['V004', 'V019']);
+assert.equal(await status('/api/ua?' + DAY, member), 403, "the admin's cached long report never reaches the team sign-in");
 delete globalThis.caches;
 
 // Roster unreachable: the last list is kept; with no list at all a UA gets an error (never every app).
@@ -149,4 +173,4 @@ assert.equal((await call('/api/ua?' + DAY, admin)).status, 200);
 rosterUp = true;
 assert.deepEqual(apps(await report(ua.sophia)), ['V004', 'V019']);
 assert.ok(rosterCalls >= 3);
-console.log('UA scope: roster Username column, UA report and country report cut per UA (cached and not), admin/member see all, roster failure closed.');
+console.log('UA scope: roster Username column, UA report and country report cut per UA (cached and not), admin/member see all, long periods admin-only outside the UA view of own apps, roster failure closed.');

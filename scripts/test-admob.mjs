@@ -37,7 +37,8 @@ globalThis.fetch = async (resource, options = {}) => {
   throw new Error('Unexpected fixture URL ' + url);
 };
 const call = (path, cookies) => worker.fetch(new Request(origin + path, { headers: { origin, ...(cookies && { cookie: cookies }) } }), env);
-const login = await worker.fetch(new Request(origin + '/api/auth/login', { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ email: env.DASHBOARD_MEMBER_EMAIL, password: env.DASHBOARD_MEMBER_PASSWORD }) }), env);
+// Admin: a 7-day AdMob report is for admins only (the team sign-in and UAs see today and yesterday).
+const login = await worker.fetch(new Request(origin + '/api/auth/login', { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ email: env.DASHBOARD_ADMIN_EMAIL, password: env.DASHBOARD_ADMIN_PASSWORD }) }), env);
 assert.equal(login.status, 200);
 const cookies = login.headers.get('set-cookie').split(';')[0];
 
