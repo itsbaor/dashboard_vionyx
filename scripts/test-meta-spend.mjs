@@ -58,8 +58,15 @@ const ADJUST_GEO_ROWS = [
 
 let metaSlow = 0, metaListFail = false;
 let adjustQueries = [], cohortQueries = [], cohortDown = false, insightCalls = 0, fxCalls = 0, fxUp = true;
+// Rates published for one past day (none by default: every day falls back to the latest rates).
+let DAY_RATES = {}, dayCalls = [];
 globalThis.fetch = async resource => {
   const url = new URL(resource);
+  const dated = /currency-api@(\d{4}-\d{2}-\d{2})\//.exec(url.pathname)?.[1] || /^(\d{4}-\d{2}-\d{2})\.currency-api\./.exec(url.hostname)?.[1];
+  if (dated) {
+    dayCalls.push(dated);
+    return DAY_RATES[dated] && fxUp ? Response.json({ date: dated, usd: { vnd: DAY_RATES[dated], eur: 0.9 } }) : new Response('not published', { status: 404 });
+  }
   if (url.pathname.endsWith('/currencies/usd.min.json')) {
     fxCalls++;
     return fxUp ? Response.json({ date: '2026-11-20', usd: { vnd: 25000, eur: 0.9 } }) : new Response('down', { status: 503 });
@@ -421,6 +428,38 @@ const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9,
   assert.equal((await get('date=nope&utc_offset=%2B07:00')).headers.get('x-edge-cache'), 'MISS', 'errors are not cached');
   delete globalThis.caches;
   console.log('edge cache: shared per query, new key each report day, fresh=1 bypasses, needs a session, skips errors');
+}
+
+{
+  // Spend keeps the rate of the day it was spent: a re-sync later must not reprice it at the later rate.
+  DAY_RATES = { '2026-11-20': 20000 };
+  dayCalls = [];
+  const db = d1();
+  const env = { ...baseEnv, DB: db, FX_USD_RATES: '' };
+  const worker = await loadWorker();
+  const cookie = await session(worker, env);
+  const adjust = await uaDate(worker, env, cookie, '2026-11-20', '+07:00', { waitUntil() {} });
+  near(byId(adjust, '222222').spend, 25, '500,000 VND at the 20 Nov rate of 20,000');
+  const usd = Object.fromEntries(db.raw.prepare("SELECT hour_start, spend_usd FROM meta_spend_hourly WHERE campaign_id = '222222'").all().map(r => [r.hour_start, r.spend_usd]));
+  const nov21 = Date.parse('2026-11-21T00:00:00+07:00') / 1000;
+  near(usd[nov21], 999999 / 25000, 'a day with no published rates uses the latest rates');
+  assert.deepEqual(db.raw.prepare("SELECT day, currency, rate FROM meta_fx_daily").all().map(r => ({ ...r })), [{ day: '2026-11-20', currency: 'VND', rate: 20000 }],
+    'a published day is kept in D1, for the ad-account currencies only');
+  assert.ok(dayCalls.includes('2026-11-20') && dayCalls.includes('2026-11-21'));
+  // A new worker instance reads the kept day from D1, and a later sync reprices the day once its file appears.
+  dayCalls = [];
+  DAY_RATES = { '2026-11-20': 20000, '2026-11-21': 40000 };
+  const later = await loadWorker();
+  const sync = await later.fetch(new Request(origin + '/api/meta-spend/sync?days=40', { method: 'POST', headers: { cookie: await session(later, env), origin } }), env, { waitUntil() {} });
+  assert.equal(sync.status, 200);
+  assert.ok(!dayCalls.includes('2026-11-20'), 'a kept day is not fetched again');
+  near(db.raw.prepare("SELECT spend_usd AS u FROM meta_spend_hourly WHERE campaign_id = '222222' AND hour_start = ?").get(nov21).u, 999999 / 40000);
+  // FX_USD_RATES still wins over every day.
+  const fixed = await loadWorker();
+  const overridden = await uaDate(fixed, { ...env, DB: d1(), FX_USD_RATES: '{"VND":50000}' }, await session(fixed, env), '2026-11-20', '+07:00', { waitUntil() {} });
+  near(byId(overridden, '222222').spend, 10);
+  DAY_RATES = {};
+  console.log('exchange rate of the day the spend happened, kept in D1; today uses the latest until its day is published');
 }
 
 console.log('Meta spend alignment tests passed');

@@ -13,11 +13,19 @@ const META_SPEND_FX_SOURCES = [
   'https://latest.currency-api.pages.dev/v1/currencies/usd.min.json',
   'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.min.json'
 ];
+// The same rates as published for one past day: spend is priced at the rate of the day it was spent, so a
+// re-sync weeks later does not reprice it at that later day's rate.
+const META_SPEND_FX_DAY_SOURCES = [
+  day => `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@${day}/v1/currencies/usd.min.json`,
+  day => `https://${day}.currency-api.pages.dev/v1/currencies/usd.min.json`
+];
 const META_SPEND_FX_TTL_MS = 6 * 60 * 60 * 1000;
 const META_SPEND_FX_RETRY_MS = 10 * 60 * 1000;
 const metaSpendLiveCache = new Map();
 let metaSpendAccountsCache = null;
 let metaSpendFxCache = null;
+// day -> Promise of {rates} (a published day's rates, kept for good) or {missing_until} (not published yet / unreachable).
+const metaSpendFxDays = new Map();
 let metaSpendSchemaReady = null;
 
 const META_SPEND_SCHEMA = [
@@ -51,7 +59,9 @@ const META_SPEND_SCHEMA = [
     covered_to TEXT,
     last_sync_at INTEGER,
     last_error TEXT
-  )`
+  )`,
+  // Units per USD of each ad-account currency on the day the spend happened (see metaSpendDayRates).
+  'CREATE TABLE IF NOT EXISTS meta_fx_daily (day TEXT NOT NULL, currency TEXT NOT NULL, rate REAL NOT NULL, PRIMARY KEY (day, currency)) WITHOUT ROWID'
 ];
 
 /** Parses a fixed report offset such as "+07:00" into minutes east of UTC. */
@@ -114,12 +124,14 @@ function metaSpendRateOverrides(env) {
   }
 }
 
-async function metaSpendFetchFx() {
-  for (const url of META_SPEND_FX_SOURCES) {
+async function metaSpendFetchFx(urls = META_SPEND_FX_SOURCES, day = '') {
+  for (const url of urls) {
     try {
       const response = await fetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(5000) });
       if (!response.ok) continue;
-      const usd = (await response.json())?.usd;
+      const body = await response.json();
+      if (day && body?.date !== day) continue;
+      const usd = body?.usd;
       if (!usd || typeof usd !== 'object') continue;
       const rates = Object.fromEntries(Object.entries(usd).map(([code, rate]) => [code.toUpperCase(), Number(rate)]).filter(([, rate]) => rate > 0));
       if (Object.keys(rates).length) return rates;
@@ -143,6 +155,60 @@ async function metaSpendRates(env, currencies = []) {
     else if (metaSpendFxCache) metaSpendFxCache.expiresAt = now + META_SPEND_FX_RETRY_MS;
   }
   return { ...(metaSpendFxCache?.rates || {}), ...overrides };
+}
+
+/**
+ * Units of each currency per USD on one past day, or null while that day has no published rates (today, a
+ * fetch failure). Published days are kept in D1 (meta_fx_daily) and in memory, so each is fetched once.
+ */
+function metaSpendDayRates(env, day, currencies) {
+  const now = Date.now();
+  const known = metaSpendFxDays.get(day);
+  if (known && !(known.missing_until <= now)) return known.promise;
+  const promise = (async () => {
+    const db = env.DB;
+    if (db) {
+      try {
+        await metaSpendSchema(db);
+        const { results } = await db.prepare('SELECT currency, rate FROM meta_fx_daily WHERE day = ?').bind(day).all();
+        const stored = Object.fromEntries((results || []).map(row => [row.currency, Number(row.rate)]));
+        if (currencies.every(code => stored[code] > 0)) return stored;
+      } catch {}
+    }
+    const fetched = await metaSpendFetchFx(META_SPEND_FX_DAY_SOURCES.map(source => source(day)), day);
+    if (!fetched) return null;
+    if (db) {
+      // Only the ad accounts' currencies are kept; a day asked later for another currency is fetched again.
+      const keep = currencies.filter(code => fetched[code] > 0).map(code => [code, fetched[code]]);
+      const insert = db.prepare('INSERT OR REPLACE INTO meta_fx_daily (day, currency, rate) VALUES (?, ?, ?)');
+      await db.batch(keep.map(([code, rate]) => insert.bind(day, code, rate))).catch(() => {});
+    }
+    return fetched;
+  })().catch(() => null);
+  const entry = { promise };
+  metaSpendFxDays.set(day, entry);
+  promise.then(rates => {
+    if (!rates) entry.missing_until = Date.now() + META_SPEND_FX_RETRY_MS;
+    if (metaSpendFxDays.size > 400) metaSpendFxDays.delete(metaSpendFxDays.keys().next().value);
+  });
+  return promise;
+}
+
+/**
+ * Prices rows ({day, spend, currency}) in USD at the rate of their own day; a day with no published rates yet
+ * (today) uses the latest rates and is repriced when a later sync of the recent days finds that day's file.
+ * FX_USD_RATES overrides apply to every day.
+ */
+async function metaSpendPriceRows(env, rows, latest) {
+  const overrides = metaSpendRateOverrides(env);
+  const priced = rows.filter(row => String(row.currency).toUpperCase() !== 'USD' && !overrides[String(row.currency).toUpperCase()]);
+  const currencies = [...new Set(priced.map(row => String(row.currency).toUpperCase()))];
+  const days = [...new Set(priced.map(row => row.day).filter(day => /^\d{4}-\d{2}-\d{2}$/.test(day || '')))];
+  const byDay = new Map(await Promise.all(days.map(async day => [day, await metaSpendDayRates(env, day, currencies)])));
+  return rows.map(({ day, ...row }) => ({
+    ...row,
+    spend_usd: metaSpendToUsd(row.spend, row.currency, { ...latest, ...(byDay.get(day) || {}), ...overrides })
+  }));
 }
 
 /** Account currency amount to USD; null when no rate is configured for the currency. */
@@ -322,7 +388,7 @@ async function metaSpendFetchAccount(env, account, since, until, rates) {
         const key = campaignId + '\0' + hourStart;
         const item = merged.get(key) || {
           account_id: account.id, campaign_id: campaignId, campaign_name: String(row.campaign_name || ''),
-          hour_start: hourStart, account_tz: account.timezone, currency: account.currency,
+          day: row.date_start, hour_start: hourStart, account_tz: account.timezone, currency: account.currency,
           spend: 0, impressions: 0, clicks: 0
         };
         item.spend += Number(row.spend || 0);
@@ -333,7 +399,7 @@ async function metaSpendFetchAccount(env, account, since, until, rates) {
       after = page.paging?.next ? page.paging.cursors?.after || '' : '';
     } while (after);
   }
-  return [...merged.values()].map(row => ({ ...row, spend_usd: metaSpendToUsd(row.spend, row.currency, rates) }));
+  return metaSpendPriceRows(env, [...merged.values()], rates);
 }
 
 function accountLocalWindow(account, startMs, endMs, nowMs) {
