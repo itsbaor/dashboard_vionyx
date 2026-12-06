@@ -147,12 +147,13 @@ const usersPanel = (() => {
     if (!rows.length) emptyRow(body, 3, pages.length ? 'No Page matches.' : 'No Pages loaded.');
     else if (rows.length > 300) emptyRow(body, 3, `Showing 300 of ${rows.length}. Search to narrow the list.`);
   }
-  async function loadPages() {
+  // Refresh asks Meta again (the server otherwise keeps the Page list for 6 hours), so a newly added Page shows up.
+  async function loadPages(fresh = false) {
     message('Loading Pages…', false, 'pages-feedback');
     try {
       const [owners, list] = await Promise.all([
         request('/api/page-owners'),
-        request('/api/meta/pages?all=1').catch(error => ({ rows: [], error: error.message }))
+        request('/api/meta/pages?all=1' + (fresh ? '&refresh=1' : '')).catch(error => ({ rows: [], error: error.message }))
       ]);
       const byId = new Map();
       for (const page of list.rows || []) byId.set(String(page.id), { id: String(page.id), name: page.name || '', username: '' });
@@ -220,7 +221,7 @@ const usersPanel = (() => {
   get('activity-refresh').onclick = loadActivity;
   get('pages-search').oninput = renderPages;
   get('pages-assigned').onchange = renderPages;
-  get('pages-refresh').onclick = loadPages;
+  get('pages-refresh').onclick = () => loadPages(true);
   return {
     open: () => run(async () => {
       message('');
